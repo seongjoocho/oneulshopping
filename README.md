@@ -115,7 +115,9 @@ python3 tools/capture_v1.py
 ## 자동 수집 · 배포
 
 - **GitHub Actions** `.github/workflows/collect.yml`: `cron: '17 * * * *'` (매시 17분 · 60분 간격 저부하) + `workflow_dispatch`. 테스트 → 수집 → `app/data/feed.json` 변경 시 자동 커밋·푸시.
+  - ⚠️ Pickle GitHub 연결(GitHub App)은 `workflows` 파일을 쓸 수 없어 이 파일만 저장소 히스토리에서 빠져 있습니다. GitHub 웹에서 파일을 1회 추가하세요: **Add file → Create new file → `.github/workflows/collect.yml`** → 내용은 `downloads/oneulshopping-collect.yml` 그대로 붙여넣기 → Commit.
 - **Vercel**: 저장소를 연결하고 **Root Directory를 `app`** 으로 지정하면 빌드 없이 정적 배포됩니다 (Framework Preset: Other · Build Command 없음).
+  - 순서: vercel.com → Add New → Project → `seongjoocho/oneulshopping` Import → Root Directory `app` → Deploy → `https://oneulshopping.vercel.app/`.
 
 ## 화면 (v1.0)
 
