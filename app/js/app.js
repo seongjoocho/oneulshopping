@@ -383,7 +383,7 @@ function updateHeaderStats() {
   if (!feed) return;
   const t = feed.totals || {};
   const stale = Date.now() - feed.generatedAtMs > 90 * 60 * 1000;
-  const parts = [`${Number(t.products || 0).toLocaleString()}개 상품`, `${t.sitesOk ?? 0}곳`, `${kstHM(feed.generatedAtMs)} 갱신`];
+  const parts = [`${Number(t.products || 0).toLocaleString()}개 상품`, `${t.sitesOk ?? 0}곳`, `${kstHM(feed.generatedAtMs)} 갱신`, '60분마다'];
   if (stale) parts.push('이전 목록');
   statLine.textContent = parts.join(' · ');
   statLine.title = `${relTime(feed.generatedAtMs)} 갱신 · 60분마다 자동`;
