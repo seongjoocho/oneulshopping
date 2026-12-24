@@ -25,3 +25,6 @@ downloads/
 *.pem
 *.key
 collector/*.local.*
+
+# GitHub App(Pickle)은 workflows 파일을 쓸 수 없어 — 성주님이 GitHub 웹에서 1회 추가 (.github/workflows/collect.yml)
+.github/workflows/collect.yml
