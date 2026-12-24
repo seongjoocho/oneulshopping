@@ -1,0 +1,44 @@
+name: 오늘의쇼핑 자동 수집 (14곳)
+
+on:
+  schedule:
+    # 매시 17분 (KST) — 60분 간격 저부하 수집 (몰당 요청 1회 · 사이 1.2초 딜레이)
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: oneulshopping-collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 단위 테스트 (파서 · 분류기 · 공정순위 · 교차매칭)
+        run: node --test collector/parsers.test.mjs
+      - name: 14곳 수집 → app/data/feed.json
+        run: node collector/collect.mjs
+      - name: feed.json 변경 시 커밋 · 푸시
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- app/data/feed.json; then echo "feed.json 변경 없음 — 커밋 생략"; exit 0; fi
+          git config user.name "oneulshopping-collector[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/data/feed.json
+          git commit -m "chore(feed): 자동 수집 $(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M KST') · 14곳"
+          for i in 1 2 3; do
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || true
+            git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            sleep 5
+          done
+          exit 1
