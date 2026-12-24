@@ -383,10 +383,15 @@ function updateHeaderStats() {
   if (!feed) return;
   const t = feed.totals || {};
   const stale = Date.now() - feed.generatedAtMs > 90 * 60 * 1000;
-  const parts = [`${Number(t.products || 0).toLocaleString()}개 상품`, `${t.sitesOk ?? 0}곳`, `${kstHM(feed.generatedAtMs)} 갱신`, '60분마다'];
+  const wide = window.matchMedia('(min-width: 900px)').matches;
+  const total = Number(t.products || 0).toLocaleString();
+  // 모바일은 한 줄에 꼭 맞게 짧게 (예: "999건 · 14곳 · 08:32"), 데스크톱은 자세히
+  const parts = wide
+    ? [`${total}개 상품`, `${t.sitesOk ?? 0}곳`, `${kstHM(feed.generatedAtMs)} 갱신`, '60분마다']
+    : [`${total}건`, `${t.sitesOk ?? 0}곳`, kstHM(feed.generatedAtMs)];
   if (stale) parts.push('이전 목록');
   statLine.textContent = parts.join(' · ');
-  statLine.title = `${relTime(feed.generatedAtMs)} 갱신 · 60분마다 자동`;
+  statLine.title = `${kstHM(feed.generatedAtMs)} 갱신 · ${relTime(feed.generatedAtMs)} · 60분마다 자동 · ${t.sitesOk ?? 0}/${t.sitesTotal ?? 0}곳 정상`;
   liveDot.classList.toggle('is-stale', stale);
 
   const savedBadge = $('#savedBadge');
@@ -564,11 +569,12 @@ function closeMallSheet() {
 
 /* ───────────── 스크롤 ↑/↓ ───────────── */
 
+let fabTimer = 0;
 function onScroll() {
   const fab = $('#scrollFab');
   const doc = document.documentElement;
   const max = doc.scrollHeight - window.innerHeight;
-  if (max < 240) { fab.hidden = true; return; }
+  if (max < 240) { fab.hidden = true; fab.classList.remove('is-show'); return; }
   fab.hidden = false;
   const dir = window.scrollY > 420 ? 'up' : 'down';
   if (fab.dataset.dir !== dir) {
@@ -576,6 +582,10 @@ function onScroll() {
     fab.setAttribute('aria-label', dir === 'up' ? '맨 위로' : '맨 아래로');
     fab.title = dir === 'up' ? '맨 위로' : '맨 아래로';
   }
+  // 스크롤하는 동안에만 보이고, 멈추면 1.5초 뒤 사라진다 (카드 위에 겹쳐 남지 않게)
+  fab.classList.add('is-show');
+  clearTimeout(fabTimer);
+  fabTimer = setTimeout(() => fab.classList.remove('is-show'), 1500);
 }
 
 /* ───────────── 이벤트 연결 ───────────── */
@@ -700,7 +710,7 @@ function bindEvents() {
   });
 
   window.addEventListener('scroll', onScroll, { passive: true });
-  window.addEventListener('resize', () => { syncAllSegs(); onScroll(); });
+  window.addEventListener('resize', () => { syncAllSegs(); onScroll(); if (feed) updateHeaderStats(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#mallSheet').hidden) closeMallSheet(); });
 }
 

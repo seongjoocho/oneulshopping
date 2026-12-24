@@ -121,6 +121,8 @@ def main():
         page.goto(url, wait_until="networkidle")
         page.wait_for_selector(".hero", timeout=15000)
         dark = page.evaluate("""() => ({
+            stat: document.querySelector('#statLine').textContent,
+            statClipped: document.querySelector('#statLine').scrollWidth > document.querySelector('#statLine').clientWidth + 1,
             theme: document.documentElement.dataset.theme,
             bg: getComputedStyle(document.body).backgroundColor,
             dockVisible: !!document.querySelector('#dock').getBoundingClientRect().width,
@@ -133,6 +135,7 @@ def main():
         check("390 다크: 다크 테마 적용", dark["theme"] == "dark" and dark["bg"] == "rgb(11, 14, 22)", f"{dark['theme']} {dark['bg']}")
         check("390 다크: 가로 넘침 없음", dark["overflow"] <= 0, str(dark["overflow"]))
         check("390 다크: 독 표시(캡슐)", 340 <= dark["dockW"] <= 440, str(round(dark["dockW"])))
+        check("390 다크: 상태줄 한 줄 안 잘림", (not dark["statClipped"]) and "건" in dark["stat"], dark["stat"])
         wait_images(page)
         page.screenshot(path=os.path.join(OUT_DIR, "oneulshopping_v1_dark.png"))
         ctx.close()
@@ -259,8 +262,11 @@ def main():
         # 4-9 ↑/↓ 유리 버튼
         page.evaluate("window.scrollTo(0, 1400)")
         page.wait_for_timeout(300)
-        fab = page.evaluate("() => ({hidden: document.querySelector('#scrollFab').hidden, dir: document.querySelector('#scrollFab').dataset.dir})")
-        check("↑/↓ 유리 버튼 표시(스크롤 후 ↑)", (not fab["hidden"]) and fab["dir"] == "up", str(fab))
+        fab = page.evaluate("() => ({hidden: document.querySelector('#scrollFab').hidden, dir: document.querySelector('#scrollFab').dataset.dir, show: document.querySelector('#scrollFab').classList.contains('is-show')})")
+        check("↑/↓ 유리 버튼: 스크롤 중에만 표시(↑)", (not fab["hidden"]) and fab["show"] and fab["dir"] == "up", str(fab))
+        page.wait_for_timeout(1900)
+        faded = page.evaluate("() => document.querySelector('#scrollFab').classList.contains('is-show')")
+        check("↑/↓ 유리 버튼: 1.5초 정지 후 자동 숨김", faded is False, str(faded))
 
         print("   [console so far]", len(CONSOLE_ERRORS) - n0)
         # 4-10 더 보기
