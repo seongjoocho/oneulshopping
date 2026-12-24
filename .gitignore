@@ -1,0 +1,27 @@
+# 의존성 / 빌드 산출물
+node_modules/
+dist/
+_tmp/
+.vercel/
+*.tmp
+
+# OS / 에디터
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+
+# 로컬 미리보기 캡처
+tools/*.png
+tools/*.jpg
+downloads/
+
+# 비밀값 / 로컬 환경
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+collector/*.local.*

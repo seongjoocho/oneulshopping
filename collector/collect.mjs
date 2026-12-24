@@ -1,0 +1,787 @@
+#!/usr/bin/env node
+// 오늘의쇼핑(오쇼) — 14곳 통합 수집기 v1.0
+// Node 18+ 무의존성 · 순차 수집(요청 사이 1.2초 딜레이) · 사이트별 25초 타임아웃 · 1회 시도
+// 사용법:
+//   node collector/collect.mjs                    → 14곳 전부 수집 → app/data/feed.json
+//   node collector/collect.mjs --only=musinsa,ssg → 일부 몰만 다시 수집(나머지는 직전 feed.json 유지)
+//   node collector/collect.mjs --out=/tmp/x.json  → 출력 경로 변경
+//   node collector/collect.mjs --dry             → 파일 쓰지 않고 콘솔 요약만
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { classify, visibleCategories } from './classify.mjs';
+import { markCross, computeScores, GUIDE, WEIGHTS } from './ranking.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_OUT = path.resolve(__dirname, '../app/data/feed.json');
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const BASE_HEADERS = { 'User-Agent': UA, 'Accept-Language': 'ko-KR,ko;q=0.9' };
+const DELAY_MS = 1200;
+const TIMEOUT_MS = 25000;
+
+/* ───────────── 공통 유틸 ───────────── */
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stripTags = (s) => String(s || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+const toNum = (v) => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  const n = Number(String(v ?? '').replace(/[^0-9.-]/g, ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const intOrNull = (v) => {
+  const n = toNum(v);
+  return n > 0 ? Math.round(n) : null;
+};
+const floatOrNull = (v) => {
+  const n = Number(String(v ?? '').replace(/[^0-9.]/g, ''));
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+export function extractNextData(html) {
+  const m = String(html || '').match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+  if (!m) throw new Error('__NEXT_DATA__ 없음');
+  return JSON.parse(m[1]);
+}
+
+/** 깊이 우선으로 조건에 맞는 배열을 찾아 가장 큰 것 하나를 돌려준다 */
+function findLargestArray(o, predicate) {
+  let best = null;
+  const walk = (v) => {
+    if (Array.isArray(v)) {
+      if (v.length && predicate(v) && (!best || v.length > best.length)) best = v;
+      for (const x of v) walk(x);
+    } else if (v && typeof v === 'object') {
+      for (const k of Object.keys(v)) walk(v[k]);
+    }
+  };
+  walk(o);
+  return best;
+}
+
+/** nuxt devalue 평탄 배열 디코더 (하프클럽 __NUXT_DATA__) */
+export function decodeDevalue(arr) {
+  const memo = new Map();
+  const hydrate = (i) => {
+    if (memo.has(i)) return memo.get(i);
+    const v = arr[i];
+    if (typeof v === 'number') {
+      if (v === -1 || v === -2) return undefined;
+      if (v === -3) return NaN;
+      if (v === -4) return Infinity;
+      if (v === -5) return -Infinity;
+      if (v === -6) return -0;
+      return v;
+    }
+    if (v === null || typeof v !== 'object') return v;
+    if (Array.isArray(v)) {
+      if (typeof v[0] === 'string') {
+        const t = v[0];
+        if (['Reactive', 'ShallowReactive', 'Ref', 'ShallowRef', 'EmptyRef', 'VersionedRef'].includes(t)) return hydrate(v[1]);
+        if (t === 'Set') { const s = new Set(); memo.set(i, s); for (let k = 1; k < v.length; k++) s.add(hydrate(v[k])); return s; }
+        if (t === 'Map') { const mp = new Map(); memo.set(i, mp); for (let k = 1; k < v.length; k += 2) mp.set(hydrate(v[k]), hydrate(v[k + 1])); return mp; }
+        if (t === 'Date') return new Date(arr[v[1]]);
+        if (t === 'BigInt') return BigInt(arr[v[1]]);
+        if (t === 'RegExp') return new RegExp(arr[v[1]], arr[v[2]]);
+        if (t === 'NuxtError' || t === 'Error') return { __error: t, message: hydrate(v[1]) };
+        return { __type: t, value: v.slice(1).map(hydrate) };
+      }
+      const out = [];
+      memo.set(i, out);
+      for (const x of v) out.push(hydrate(x));
+      return out;
+    }
+    const o = {};
+    memo.set(i, o);
+    for (const k of Object.keys(v)) o[k] = hydrate(v[k]);
+    return o;
+  };
+  return hydrate(0);
+}
+
+/* ───────────── 14곳 파서 ───────────── */
+// 모든 파서는 "원본 응답 텍스트"를 받아 아래 모양의 배열을 돌려준다.
+// { id, rank, brand, name, price, originalPrice, discountRate, image, url, reviewCount, rating, siteCategory }
+
+/** 무신사 · 무신사 뷰티 — api.musinsa.com/api2/hm/web/v5/pans/ranking */
+export function parseMusinsa(text) {
+  const d = JSON.parse(text);
+  const mods = d?.data?.modules || [];
+  const out = [];
+  const seen = new Set();
+  let seq = 0;
+  for (const m of mods) {
+    if (m?.type !== 'MULTICOLUMN' || !Array.isArray(m.items)) continue;
+    for (const it of m.items) {
+      if (it?.type !== 'PRODUCT_COLUMN' || !it.id) continue;
+      const id = String(it.id);
+      if (seen.has(id)) continue;
+      const info = it.info || {};
+      const price = toNum(info.finalPrice);
+      if (!info.productName || !(price > 0)) continue;
+      seen.add(id);
+      seq += 1;
+      const p = it.impressionEventLog?.ga4?.payload || {};
+      const rate = intOrNull(info.discountRatio) || 0;
+      let original = intOrNull(p.original_price);
+      if (!original && rate > 0 && price > 0) original = Math.round(price / (1 - rate / 100));
+      out.push({
+        id,
+        rank: intOrNull(it.image?.rank) || seq,
+        brand: info.brandName || '',
+        name: info.productName,
+        price,
+        originalPrice: original && original > price ? original : null,
+        discountRate: rate,
+        image: it.image?.url || '',
+        url: it.onClick?.url || `https://www.musinsa.com/products/${id}`,
+        reviewCount: null,
+        rating: null,
+        siteCategory: null,
+      });
+    }
+  }
+  return out;
+}
+
+/** 29CM — recommend-api.29cm.co.kr/api/v4/best/items */
+export function parse29cm(text) {
+  const d = JSON.parse(text);
+  const list = d?.data?.content || [];
+  return list.map((it, i) => {
+    const cat = (it.frontCategoryInfo || [])[0] || {};
+    const price = toNum(it.lastSalePrice);
+    return {
+      id: String(it.itemNo),
+      rank: i + 1,
+      brand: it.frontBrandNameKor || it.frontBrandNameEng || '',
+      name: it.itemName || '',
+      price,
+      originalPrice: toNum(it.consumerPrice) > price ? toNum(it.consumerPrice) : null,
+      discountRate: intOrNull(it.lastSalePercent) || 0,
+      image: it.imageUrl ? (String(it.imageUrl).startsWith('http') ? it.imageUrl : `https://img.29cm.co.kr${it.imageUrl}`) : '',
+      url: `https://www.29cm.co.kr/products/${it.itemNo}`,
+      reviewCount: intOrNull(it.reviewCount),
+      rating: floatOrNull(it.reviewAveragePoint),
+      siteCategory: [cat.category1Name, cat.category2Name].filter(Boolean).join(' '),
+    };
+  }).filter((x) => x.name && x.price > 0);
+}
+
+/** W컨셉 — POST gw-front.wconcept.co.kr/display/api/best/v1/product */
+export function parseWconcept(text) {
+  const d = JSON.parse(text);
+  const list = d?.data?.content || [];
+  return list.map((it, i) => {
+    const price = toNum(it.finalPrice);
+    return {
+      id: String(it.itemCd),
+      rank: i + 1,
+      brand: it.brandNameKr || it.brandNameEn || '',
+      name: String(it.itemName || '').trim(),
+      price,
+      originalPrice: toNum(it.customerPrice) > price ? toNum(it.customerPrice) : null,
+      discountRate: intOrNull(it.finalDiscountRate) || 0,
+      image: it.productImageUrl || '',
+      url: it.landingUrl || `https://www.wconcept.co.kr/Product/${it.itemCd}`,
+      reviewCount: intOrNull(it.reviewCnt),
+      rating: floatOrNull(it.reviewScore),
+      siteCategory: [it.categoryDepthName1, it.mediumName].filter(Boolean).join(' '),
+    };
+  }).filter((x) => x.name && x.price > 0);
+}
+
+/** 나이키 KR — /kr/w/best-sellers-76m50 __NEXT_DATA__ */
+export function parseNike(html) {
+  const d = extractNextData(html);
+  const wall = d?.props?.pageProps?.initialState?.Wall || {};
+  const out = [];
+  const seen = new Set();
+  for (const g of wall.productGroupings || []) {
+    for (const p of g?.products || []) {
+      if (!p?.productCode || seen.has(p.productCode)) continue;
+      const price = toNum(p.prices?.currentPrice);
+      if (!p.copy?.title || !(price > 0)) continue;
+      seen.add(p.productCode);
+      out.push({
+        id: p.productCode,
+        rank: out.length + 1,
+        brand: '나이키',
+        name: `${p.copy.title} ${p.copy.subTitle || ''}`.trim(),
+        price,
+        originalPrice: toNum(p.prices?.initialPrice) > price ? toNum(p.prices.initialPrice) : null,
+        discountRate: intOrNull(p.prices?.discountPercentage) || 0,
+        image: p.colorwayImages?.squarishURL || p.colorwayImages?.portraitURL || '',
+        url: p.pdpUrl?.url || '',
+        reviewCount: null,
+        rating: null,
+        siteCategory: p.productType === 'FOOTWEAR' ? '신발' : '의류',
+      });
+    }
+  }
+  return out;
+}
+
+/** ABC마트 — /display/ranking/list HTML 조각 */
+export function parseAbcmart(html) {
+  const blocks = String(html).split(/(?=<li class="col-list-item prod-item)/).slice(1);
+  const out = [];
+  for (const raw of blocks) {
+    const b = raw.slice(0, raw.indexOf('</li>') > 0 ? raw.indexOf('</li>') : undefined);
+    const idm = b.match(/data-product-no="(\d+)"/);
+    const namem = b.match(/<span class="prod-name">([\s\S]*?)<\/span>\s*<span class="prod-price">/);
+    const pricem = b.match(/class="price-cost">([\d,]+)</);
+    if (!idm || !namem || !pricem) continue;
+    const name = stripTags(namem[1].replace(/<span class="badge-gender"[\s\S]*?<\/span>/, ' '));
+    const price = toNum(pricem[1]);
+    if (!name || !(price > 0)) continue;
+    const norm = toNum((b.match(/class="price-normal-cost">([\d,]+)</) || [])[1]);
+    const pct = intOrNull((b.match(/class="price-sale-percent">\[?(\d+)%?\]?/) || [])[1]) || (norm > price ? Math.round((1 - price / norm) * 100) : 0);
+    const img = (b.match(/<img src="([^"]+)"/) || [])[1] || '';
+    const href = (b.match(/<a href="([^"]+)" class="prod-link"/) || [])[1] || `/product?prdtNo=${idm[1]}`;
+    out.push({
+      id: idm[1],
+      rank: intOrNull((b.match(/<span class="ranking[^"]*">(\d+)</) || [])[1]) || out.length + 1,
+      brand: stripTags((b.match(/<span class="prod-brand">([\s\S]*?)<\/span>/) || [])[1] || ''),
+      name,
+      price,
+      originalPrice: norm > price ? norm : null,
+      discountRate: pct,
+      image: img,
+      url: href.startsWith('http') ? href : `https://abcmart.a-rt.com${href}`,
+      reviewCount: null,
+      rating: null,
+      siteCategory: '신발',
+    });
+  }
+  return out;
+}
+
+/** SSF샵 — /ranking HTML (li.god-item) */
+export function parseSsf(html) {
+  const blocks = String(html).split(/(?=<li class="god-item")/).slice(1);
+  const out = [];
+  for (const raw of blocks) {
+    const b = raw.slice(0, raw.indexOf('</li>') > 0 ? raw.indexOf('</li>') : undefined);
+    const idm = b.match(/data-prdno="([^"]+)"/);
+    const namem = b.match(/<span class="name">([\s\S]*?)<\/span>/);
+    if (!idm || !namem) continue;
+    const priceBlock = (b.match(/<span class="price">([\s\S]*?)<\/span>\s*<span class="color">/) || b.match(/<span class="price">([\s\S]*?)<\/span>\s*<span class="score">/) || [])[1] || '';
+    if (!priceBlock) continue;
+    const delHtml = (priceBlock.match(/<del>[\s\S]*?<\/del>/) || [''])[0];
+    const emHtml = (priceBlock.match(/<em class="sale">[\s\S]*?<\/em>/) || [''])[0];
+    const rest = priceBlock.replace(delHtml, ' ').replace(emHtml, ' ').replace(/<span class="wa_hidden">[\s\S]*?<\/span>/g, ' ');
+    const price = toNum(stripTags(rest));
+    const norm = toNum(stripTags(delHtml));
+    if (!(price > 0)) continue;
+    const pct = intOrNull(stripTags(emHtml)) || (norm > price ? Math.round((1 - price / norm) * 100) : 0);
+    const href = ((b.match(/<a href="([^"]+)"/) || [])[1] || '').split('?')[0];
+    out.push({
+      id: idm[1],
+      rank: intOrNull((b.match(/<span class="order">(\d+)</) || [])[1]) || out.length + 1,
+      brand: stripTags((b.match(/<span class="brand">([\s\S]*?)<\/span>/) || [])[1] || ''),
+      name: stripTags(namem[1]),
+      price,
+      originalPrice: norm > price ? norm : null,
+      discountRate: pct,
+      image: (b.match(/<img src="([^"]+)"/) || [])[1] || '',
+      url: href ? (href.startsWith('http') ? href : `https://www.ssfshop.com${href}`) : '',
+      reviewCount: intOrNull(stripTags((b.match(/<span class="review">[^<]*<em>([\d,]+)<\/em>/) || [])[1] || '')),
+      rating: floatOrNull((b.match(/class="point">[\s\S]*?<em>([\d.]+)<\/em>/) || [])[1]),
+      siteCategory: null,
+    });
+  }
+  return out;
+}
+
+/** SSG닷컴 — /page/pc/ranking.ssg __NEXT_DATA__ */
+export function parseSsg(html) {
+  const d = extractNextData(html);
+  const queries = d?.props?.pageProps?.dehydratedState?.queries || [];
+  const stateData = queries.map((q) => q?.state?.data).filter(Boolean);
+  let list = null;
+  for (const sd of stateData) {
+    const found = findLargestArray(sd, (arr) => arr[0] && typeof arr[0] === 'object' && 'itemId' in arr[0] && 'itemName' in arr[0]);
+    if (found && (!list || found.length > list.length)) list = found;
+  }
+  if (!list) return [];
+  return list.map((it, i) => {
+    const pi = it.priceInfo || {};
+    const price = toNum(pi.rawPrimaryPrice) || toNum(pi.primaryPrice);
+    const orig = toNum(pi.strikeOutPrice);
+    const rate = intOrNull(pi.discountRate) || (orig > price ? Math.round((1 - price / orig) * 100) : 0);
+    return {
+      id: String(it.itemId),
+      rank: intOrNull(it.rankIndex) || i + 1,
+      brand: it.brandName || '',
+      name: it.itemName || '',
+      price,
+      originalPrice: orig > price ? orig : null,
+      discountRate: rate,
+      image: it.itemImgUrl || '',
+      url: it.itemUrl || it.itemDetailLink || '',
+      reviewCount: intOrNull(it.reviewCount),
+      rating: floatOrNull(it.reviewScore),
+      siteCategory: null,
+    };
+  }).filter((x) => x.name && x.price > 0);
+}
+
+/** 컬리 — api.kurly.com .../market-best-logic/products */
+export function parseKurly(text) {
+  const d = JSON.parse(text);
+  const list = Array.isArray(d?.data) ? d.data : d?.data?.products || d?.data?.list || [];
+  return list.map((it, i) => {
+    const price = toNum(it.discounted_price) || toNum(it.sales_price);
+    const orig = toNum(it.sales_price);
+    const rc = String(it.review_count ?? '').replace(/[^0-9]/g, '');
+    return {
+      id: String(it.no),
+      rank: intOrNull(it.ranking_number) || i + 1,
+      brand: it.brand_name || '',
+      name: it.name || '',
+      price,
+      originalPrice: orig > price ? orig : null,
+      discountRate: intOrNull(it.discount_rate) || (orig > price ? Math.round((1 - price / orig) * 100) : 0),
+      image: it.list_image_url || it.product_vertical_medium_url || '',
+      url: `https://www.kurly.com/goods/${it.no}`,
+      reviewCount: rc ? parseInt(rc, 10) : null,
+      rating: null,
+      siteCategory: null,
+    };
+  }).filter((x) => x.name && x.price > 0);
+}
+
+/** 다이소몰 — /ssn/search/GoodsBestSale */
+export function parseDaiso(text) {
+  const d = JSON.parse(text);
+  const docs = d?.resultSet?.result?.[0]?.resultDocuments || [];
+  return docs.map((it, i) => {
+    const price = toNum(it.pdPrc);
+    const sub = String(it.GROUP_SMALL_CTGR || '').split('>').pop() || '';
+    return {
+      id: String(it.pdNo),
+      rank: intOrNull(it.NOW_RANK) || i + 1,
+      brand: it.brndNm || '',
+      name: it.pdNm || '',
+      price,
+      originalPrice: null,
+      discountRate: 0,
+      image: it.pdImgUrl ? (String(it.pdImgUrl).startsWith('http') ? it.pdImgUrl : `https://cdn.daisomall.co.kr${it.pdImgUrl}`) : '',
+      url: `https://www.daisomall.co.kr/pd/pdr/SCR_PDR_0001?pdNo=${it.pdNo}`,
+      reviewCount: intOrNull(it.revwCnt),
+      rating: floatOrNull(it.avgStscVal),
+      siteCategory: sub.trim(),
+    };
+  }).filter((x) => x.name && x.price > 0);
+}
+
+/** 현대Hmall 이미지 주소 규칙: 10자리 상품코드 → static/{p3[1]}/{p3[0]}/{p2}/{p1}/{코드}_{n}.jpg */
+export function hmallImageUrl(slitmCd, imgNm = '') {
+  const code = String(slitmCd);
+  let name = imgNm || `${code}_0.jpg`;
+  if (/^\d+$/.test(code) && code.length === 10) {
+    const p1 = code.slice(2, 4), p2 = code.slice(4, 6), p3 = code.slice(6, 8);
+    return `https://image.hmall.com/static/${p3[1]}/${p3[0]}/${p2}/${p1}/${name}`;
+  }
+  return `https://image.hmall.com/static/${name}`;
+}
+
+/** 현대Hmall — /md/dpa/searchSectItem?sectId=2838312 __NEXT_DATA__ (bestRealList + bestCartItemList) */
+export function parseHmall(html) {
+  const d = extractNextData(html);
+  const bi = d?.props?.pageProps?.res?.bestInfo || {};
+  const list = [...(bi.bestRealList || []), ...(bi.bestCartItemList || [])];
+  const out = [];
+  const seen = new Set();
+  for (const it of list) {
+    if (!it?.slitmCd || seen.has(it.slitmCd)) continue;
+    const price = toNum(it.sellPrc);
+    if (!it.slitmNm || !(price > 0)) continue;
+    seen.add(it.slitmCd);
+    out.push({
+      id: String(it.slitmCd),
+      rank: intOrNull(it.qryRank) || out.length + 1,
+      brand: it.brndNm || '',
+      name: it.slitmNm,
+      price,
+      originalPrice: null,
+      discountRate: 0,
+      image: hmallImageUrl(it.slitmCd, it.itemBaseImgNm || it.orglImgNm || ''),
+      url: `https://www.hmall.com/md/pda/itemPtc?slitmCd=${it.slitmCd}`,
+      reviewCount: intOrNull(it.itemEvalCnt),
+      rating: floatOrNull(it.itemEvalEvgScrg),
+      siteCategory: null,
+    });
+  }
+  return out;
+}
+
+/** CJ온스타일 — display-frontapi.cjonstyle.com/rank/list */
+export function parseCjonstyle(text) {
+  const d = JSON.parse(text);
+  const list = d?.result?.rankList || d?.data?.rankList || [];
+  return list.map((r, i) => {
+    const b = r?.itemInfo?.itemBaseInfo || {};
+    const rv = r?.itemInfo?.itemReviewInfo || {};
+    const price = toNum(b.salePrice ?? b.custSalePrice);
+    const hp = toNum(b.hpSalePrice);
+    const rate = hp > price ? Math.round((1 - price / hp) * 100) : intOrNull(b.discountRate) || 0;
+    const img = (b.imgUrlList || [])[0] || '';
+    return {
+      id: String(b.itemCd),
+      rank: intOrNull(r.rank) || i + 1,
+      brand: b.repBrandNm || '',
+      name: b.displayItemName || b.itemNm || '',
+      price,
+      originalPrice: hp > price ? hp : null,
+      discountRate: rate,
+      image: img ? (img.startsWith('//') ? `https:${img}` : img) : '',
+      url: b.itemLink || `https://display.cjonstyle.com/p/item/${b.itemCd}`,
+      reviewCount: intOrNull(rv.count),
+      rating: floatOrNull(rv.score),
+      siteCategory: '여성패션',
+    };
+  }).filter((x) => x.name && x.price > 0);
+}
+
+/** 화해 — /rankings __NEXT_DATA__ (rankingProducts.data.details) */
+export function parseHwahae(html) {
+  const d = extractNextData(html);
+  const det = d?.props?.pageProps?.rankingProducts?.data?.details || [];
+  return det.map((x, i) => {
+    const p = x.product || {};
+    const g = x.goods;
+    const price = g ? toNum(g.price) : toNum(p.price);
+    const rate = g ? intOrNull(g.discount_rate) || 0 : 0;
+    const original = g && rate > 0 ? Math.round(price / (1 - rate / 100)) : null;
+    return {
+      id: String(p.id),
+      rank: i + 1,
+      brand: x.brand?.name || '',
+      name: p.name || '',
+      price,
+      originalPrice: original && original > price ? original : null,
+      discountRate: rate,
+      image: (g && g.image_url) || p.image_url || '',
+      url: g ? `https://www.hwahae.co.kr/goods/${g.id}` : `https://www.hwahae.co.kr/products/${p.id}`,
+      reviewCount: intOrNull(p.review_count),
+      rating: floatOrNull(p.review_rating),
+      siteCategory: '뷰티',
+    };
+  }).filter((x) => x.name && x.price > 0);
+}
+
+/** 하프클럽 — /best → /best/product?interval=24 __NUXT_DATA__ (devalue) */
+export function parseHalfclub(html) {
+  const m = String(html).match(/<script[^>]*id="__NUXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+  if (!m) throw new Error('__NUXT_DATA__ 없음');
+  const root = decodeDevalue(JSON.parse(m[1]));
+  const list = root?.pinia?.meta?.bestProductData?.data || [];
+  return list.map((it, i) => {
+    const sel = toNum(it.selPrc);
+    const dc = toNum(it.dcPrcPc);
+    const norm = toNum(it.normPrc);
+    const price = dc > 0 && dc <= sel ? dc : sel;
+    const original = norm > price ? norm : null;
+    const rate = original ? Math.round((1 - price / original) * 100) : 0;
+    const img = it.prdImg ? `https://cdn2.halfclub.com/${String(it.prdImg).replace(/^\/+/, '')}` : '';
+    return {
+      id: String(it.prdNo),
+      rank: i + 1,
+      brand: it.brandNm || '',
+      name: it.prdNm || '',
+      price,
+      originalPrice: original,
+      discountRate: rate,
+      image: img,
+      url: String(it.appPrdDtlUrl || `https://m.halfclub.com/product/${it.prdNo}`).replace(/^http:/, 'https:'),
+      reviewCount: typeof it.reviewQty === 'number' ? it.reviewQty : null,
+      rating: typeof it.reviewStar === 'number' && it.reviewStar > 0 ? it.reviewStar : null,
+      siteCategory: [it.dpCtgrNm1, it.dpCtgrNm2].filter(Boolean).join(' '),
+    };
+  }).filter((x) => x.name && x.price > 0);
+}
+
+/* ───────────── 사이트 정의 (14곳) ───────────── */
+
+async function getText(url, headers = {}, method = 'GET', body = undefined) {
+  const res = await fetch(url, {
+    method,
+    headers: { ...BASE_HEADERS, ...headers },
+    body,
+    redirect: 'follow',
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  const text = await res.text();
+  return { status: res.status, text, finalUrl: res.url };
+}
+
+const MUSINSA_HEADERS = { Referer: 'https://www.musinsa.com/', Origin: 'https://www.musinsa.com', Accept: 'application/json, text/plain, */*' };
+const WCONCEPT_KEY = 'VWmkUPgs6g2fviPZ5JQFQ3pERP4tIXv/J2jppLqSRBk=';
+
+export const SITES = [
+  {
+    id: 'musinsa', name: '무신사', group: '패션',
+    async load() {
+      const r = await getText('https://api.musinsa.com/api2/hm/web/v5/pans/ranking?storeCode=musinsa&subPan=product', MUSINSA_HEADERS);
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseMusinsa(r.text);
+    },
+  },
+  {
+    id: 'musinsa_beauty', name: '무신사 뷰티', group: '뷰티',
+    async load() {
+      const r = await getText('https://api.musinsa.com/api2/hm/web/v5/pans/ranking?storeCode=beauty&subPan=product', MUSINSA_HEADERS);
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseMusinsa(r.text);
+    },
+  },
+  {
+    id: '29cm', name: '29CM', group: '패션',
+    async load() {
+      const r = await getText('https://recommend-api.29cm.co.kr/api/v4/best/items?categoryList=100100100&periodSort=NOW&gender=&limit=100&offset=0', { Referer: 'https://www.29cm.co.kr/', Origin: 'https://www.29cm.co.kr', Accept: 'application/json' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parse29cm(r.text);
+    },
+  },
+  {
+    id: 'wconcept', name: 'W컨셉', group: '패션',
+    async load() {
+      const r = await getText('https://gw-front.wconcept.co.kr/display/api/best/v1/product', {
+        'Content-Type': 'application/json; charset=utf-8',
+        'DISPLAY-API-KEY': WCONCEPT_KEY,
+        Origin: 'https://display.wconcept.co.kr',
+        Referer: 'https://display.wconcept.co.kr/',
+      }, 'POST', JSON.stringify({ domain: 'WOMEN', genderType: 'all', dateType: 'daily', ageGroup: 'all', depth1Code: 'ALL', depth2Code: 'ALL', pageSize: 200, pageNo: 1 }));
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseWconcept(r.text);
+    },
+  },
+  {
+    id: 'nike', name: '나이키', group: '패션',
+    async load() {
+      const r = await getText('https://www.nike.com/kr/w/best-sellers-76m50', { Accept: 'text/html,application/xhtml+xml' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseNike(r.text);
+    },
+  },
+  {
+    id: 'abcmart', name: 'ABC마트', group: '패션',
+    async load() {
+      const r = await getText('https://abcmart.a-rt.com/display/ranking/list?tabGbn=R&searchType=V&searchChnnlNo=10001&genderGbnCode=&ctgrNo=&rowsPerPage=40', { Referer: 'https://abcmart.a-rt.com/display/ranking/main?searchChnnlNo=10001&tabGbn=R&searchType=V&rowsPerPage=40', Accept: 'text/html' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseAbcmart(r.text);
+    },
+  },
+  {
+    id: 'ssf', name: 'SSF샵', group: '패션',
+    async load() {
+      const r = await getText('https://www.ssfshop.com/ranking?rankSect=CLICK_RANK&ctgryFlterCd=CTGRY_FEMALE&preferAgeCd=ALL&brndShopId=&dspCtgryNo=', { Accept: 'text/html' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseSsf(r.text);
+    },
+  },
+  {
+    id: 'ssg', name: 'SSG닷컴', group: '종합',
+    async load() {
+      const r = await getText('https://www.ssg.com/page/pc/ranking.ssg', { Accept: 'text/html' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseSsg(r.text);
+    },
+  },
+  {
+    id: 'kurly', name: '컬리', group: '식품·생활',
+    async load() {
+      const r = await getText('https://api.kurly.com/collection/v2/home/sites/market/product-collections/market-best-logic/products?sort_type=4&page=1&per_page=96&filters=', { Referer: 'https://www.kurly.com/', Origin: 'https://www.kurly.com', Accept: 'application/json' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseKurly(r.text);
+    },
+  },
+  {
+    id: 'daiso', name: '다이소몰', group: '식품·생활',
+    async load() {
+      const r = await getText('https://www.daisomall.co.kr/ssn/search/GoodsBestSale?period=D&pageNum=1&cntPerPage=30&largeExhCtgrNo=&isCategory=0&soldOutYn=N', { Referer: 'https://www.daisomall.co.kr/ds/rank/C105', Origin: 'https://www.daisomall.co.kr', Accept: 'application/json' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseDaiso(r.text);
+    },
+  },
+  {
+    id: 'hmall', name: '현대Hmall', group: '종합',
+    async load() {
+      const r = await getText('https://www.hmall.com/md/dpa/searchSectItem?sectId=2838312', { Accept: 'text/html' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseHmall(r.text);
+    },
+  },
+  {
+    id: 'cjonstyle', name: 'CJ온스타일', group: '종합',
+    async load() {
+      const r = await getText('https://display-frontapi.cjonstyle.com/rank/list?isEmployee=false&ctgId=G00011&rankTpCd=c016&size=50&pmType=PC', { Referer: 'https://display.cjonstyle.com/', Origin: 'https://display.cjonstyle.com', Accept: 'application/json' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseCjonstyle(r.text);
+    },
+  },
+  {
+    id: 'hwahae', name: '화해', group: '뷰티',
+    async load() {
+      const r = await getText('https://www.hwahae.co.kr/rankings', { Accept: 'text/html' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseHwahae(r.text);
+    },
+  },
+  {
+    id: 'halfclub', name: '하프클럽', group: '종합',
+    async load() {
+      const r = await getText('https://www.halfclub.com/best', { Accept: 'text/html' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseHalfclub(r.text);
+    },
+  },
+];
+
+/* ───────────── 수집 실행 ───────────── */
+
+function kstIso(d = new Date()) {
+  const t = new Date(d.getTime() + 9 * 3600 * 1000);
+  return t.toISOString().replace(/\.\d+Z$/, '+09:00');
+}
+
+function toFeedProduct(site, raw, siteTotal) {
+  const p = {
+    id: `${site.id}:${raw.id}`,
+    site: site.id,
+    siteName: site.name,
+    rank: raw.rank,
+    siteTotal,
+    brand: raw.brand || '',
+    name: raw.name,
+    price: raw.price,
+    originalPrice: raw.originalPrice || null,
+    discountRate: raw.discountRate || 0,
+    image: raw.image || '',
+    url: raw.url || '',
+    category: classify({ name: raw.name, brand: raw.brand, siteCategory: raw.siteCategory, site: site.id }),
+    reviewCount: typeof raw.reviewCount === 'number' ? raw.reviewCount : null,
+    rating: typeof raw.rating === 'number' ? raw.rating : null,
+    crossCount: 1,
+    crossSites: [],
+    pct: 0,
+    score: 0,
+    hot: false,
+  };
+  return p;
+}
+
+export async function collect({ only = null, prevFeed = null, log = console.log } = {}) {
+  const startedAt = Date.now();
+  const prevSites = new Map((prevFeed?.sites || []).map((s) => [s.id, s]));
+  const prevProductsBySite = new Map();
+  for (const p of prevFeed?.products || []) {
+    if (!prevProductsBySite.has(p.site)) prevProductsBySite.set(p.site, []);
+    prevProductsBySite.get(p.site).push(p);
+  }
+
+  const siteReports = [];
+  const products = [];
+  let siteIdx = 0;
+  for (const site of SITES) {
+    siteIdx += 1;
+    if (only && !only.includes(site.id)) {
+      // 이번에 다시 긁지 않은 몰: 직전 feed.json 데이터 그대로 유지
+      const old = prevProductsBySite.get(site.id) || [];
+      const ps = prevSites.get(site.id);
+      if (old.length) {
+        products.push(...old);
+        siteReports.push({ id: site.id, name: site.name, group: site.group, ok: ps?.ok ?? true, status: ps?.status ?? 200, count: old.length, ms: ps?.ms ?? 0, error: ps?.error ?? null, stale: !!ps?.stale, carried: true, fetchedAt: ps?.fetchedAt || null });
+      }
+      continue;
+    }
+    const t0 = Date.now();
+    try {
+      const raw = await site.load();
+      const items = raw.filter((x) => x && x.name && x.price > 0 && x.id);
+      const total = items.length;
+      for (const it of items) products.push(toFeedProduct(site, it, total));
+      siteReports.push({ id: site.id, name: site.name, group: site.group, ok: total > 0, status: 200, count: total, ms: Date.now() - t0, error: total > 0 ? null : '파싱 결과 0건', stale: false, carried: false, fetchedAt: kstIso() });
+      log(`  ✓ ${site.name.padEnd(10)} ${String(total).padStart(4)}건  ${String(Date.now() - t0).padStart(5)}ms`);
+    } catch (e) {
+      const old = prevProductsBySite.get(site.id) || [];
+      const err = String(e?.message || e);
+      if (old.length) products.push(...old); // 직전 정상 유지
+      siteReports.push({ id: site.id, name: site.name, group: site.group, ok: false, status: e?.status || 0, count: old.length, ms: Date.now() - t0, error: err, stale: old.length > 0, carried: old.length > 0, fetchedAt: prevSites.get(site.id)?.fetchedAt || null });
+      log(`  ✗ ${site.name.padEnd(10)} 실패: ${err}${old.length ? ` → 직전 ${old.length}건 유지` : ' → 0건(숨김)'}`);
+    }
+    if (siteIdx < SITES.length) await sleep(DELAY_MS);
+  }
+
+  // 중복 제거(같은 몰·같은 상품 id)
+  const uniq = [];
+  const seen = new Set();
+  for (const p of products) {
+    if (seen.has(p.id)) continue;
+    seen.add(p.id);
+    uniq.push(p);
+  }
+
+  markCross(uniq);
+  computeScores(uniq);
+  uniq.sort((a, b) => b.score - a.score || b.pct - a.pct || String(a.id).localeCompare(String(b.id)));
+
+  const categories = visibleCategories(uniq);
+  const okSites = siteReports.filter((s) => s.ok).length;
+  const failSites = siteReports.length - okSites;
+  const feed = {
+    app: '오늘의쇼핑',
+    version: '1.0.0',
+    generatedAt: kstIso(),
+    generatedAtMs: Date.now(),
+    guide: GUIDE,
+    weights: WEIGHTS,
+    totals: {
+      products: uniq.length,
+      sitesTotal: siteReports.length,
+      sitesOk: okSites,
+      sitesFail: failSites,
+      sample: 0,
+    },
+    categories,
+    sites: siteReports,
+    products: uniq,
+  };
+
+  const sampleLeft = uniq.filter((p) => p.sample === true || String(p.id).startsWith('sample')).length;
+  feed.totals.sample = sampleLeft;
+  log(`총 ${uniq.length}건 · ${okSites}/${siteReports.length}곳 성공 · ${((Date.now() - startedAt) / 1000).toFixed(1)}초 · 샘플 ${sampleLeft}건`);
+  return feed;
+}
+
+/* ───────────── CLI ───────────── */
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const args = process.argv.slice(2);
+  const opt = (name) => {
+    const a = args.find((x) => x.startsWith(`--${name}=`));
+    return a ? a.slice(name.length + 3) : null;
+  };
+  const only = opt('only') ? opt('only').split(',').map((s) => s.trim()).filter(Boolean) : null;
+  const out = opt('out') ? path.resolve(opt('out')) : DEFAULT_OUT;
+  const dry = args.includes('--dry');
+
+  let prevFeed = null;
+  if (fs.existsSync(out)) {
+    try { prevFeed = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { prevFeed = null; }
+  }
+
+  console.log(`오늘의쇼핑 수집 시작 ${kstIso()}${only ? ` (일부: ${only.join(', ')})` : ' (14곳 전부)'}`);
+  const feed = await collect({ only, prevFeed });
+  for (const c of feed.categories) console.log(`  · ${c.label.padEnd(4)} ${c.count}`);
+  if (!dry) {
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, JSON.stringify(feed));
+    console.log(`저장: ${out} (${fs.statSync(out).size.toLocaleString()} bytes)`);
+  } else {
+    console.log('--dry: 파일 저장 생략');
+  }
+}

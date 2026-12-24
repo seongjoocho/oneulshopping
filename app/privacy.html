@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#F5F5F7">
+  <meta name="description" content="오늘의쇼핑 개인정보처리방침">
+  <title>개인정보처리방침 · 오늘의쇼핑</title>
+  <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="./icons/favicon-32.png" type="image/png" sizes="32x32">
+  <style>
+    @font-face { font-family: "Pretendard"; src: url("./fonts/PretendardVariable.woff2") format("woff2-variations"), url("./fonts/PretendardVariable.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+    :root { --bg:#F5F5F7; --card:#FFFFFF; --line:#E3E4EA; --text:#1D1D1F; --sub:#6E6E73; --accent:#3D5AFE; --th:#F0F1F5; }
+    @media (prefers-color-scheme: dark) { :root { --bg:#0B0E16; --card:#151A28; --line:#262D42; --text:#F3F5F9; --sub:#A7AFBF; --accent:#8CA2FF; --th:#1D2334; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 400 15px/1.7 "Pretendard", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; word-break: keep-all; overflow-wrap: anywhere; -webkit-text-size-adjust: 100%; }
+    main { max-width: 720px; margin: 0 auto; padding: calc(24px + env(safe-area-inset-top)) 20px calc(48px + env(safe-area-inset-bottom)); }
+    h1 { margin: 16px 0 4px; font-size: 24px; line-height: 1.35; letter-spacing: -0.03em; }
+    h2 { margin: 32px 0 8px; font-size: 17px; letter-spacing: -0.02em; }
+    p { margin: 0 0 10px; }
+    ul { margin: 0 0 10px; padding-left: 20px; }
+    li { margin-bottom: 4px; }
+    a { color: var(--accent); }
+    .home { display: inline-flex; align-items: center; gap: 6px; padding: 8px 0; font-weight: 700; text-decoration: none; color: var(--text); }
+    .home b { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(150deg,#5B78FF,#2A44D9); color: #fff; font-size: 11px; letter-spacing: -0.04em; }
+    .date { color: var(--sub); font-size: 13px; }
+    .table { overflow-x: auto; margin: 0 0 10px; }
+    table { width: 100%; min-width: 520px; border-collapse: collapse; background: var(--card); font-size: 14px; border-radius: 14px; overflow: hidden; }
+    th, td { padding: 10px 12px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+    th { background: var(--th); font-weight: 700; white-space: nowrap; }
+    .note { padding: 12px 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); font-size: 13.5px; }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="home" href="./index.html"><b>오쇼</b> 오늘의쇼핑</a>
+    <h1>개인정보처리방침</h1>
+    <p class="date">시행일: 2026년 12월 25일</p>
+
+    <p>오늘의쇼핑(이하 "서비스")은 여러 쇼핑몰이 공개한 인기 랭킹에서 상품 정보를 모아 보여 주는 웹서비스입니다. 이 방침은 서비스가 어떤 정보를 어떻게 처리하는지 설명합니다.</p>
+
+    <h2>1. 요약</h2>
+    <ul>
+      <li>회원가입이 없으며 이름, 전화번호, 이메일, 주소, 결제 정보를 수집하지 않습니다.</li>
+      <li>저장한 상품 · 최근 본 상품 · 화면 모드 · 정렬 방식 · 선택한 쇼핑몰 필터는 <strong>이용자의 브라우저(기기) 안에만</strong> 저장되며 운영자에게 전송되지 않습니다.</li>
+      <li>운영자는 이용자를 식별할 수 있는 자체 서버나 데이터베이스를 운영하지 않습니다.</li>
+      <li>서비스는 광고 추적 도구나 분석 도구를 넣지 않았습니다.</li>
+    </ul>
+
+    <h2>2. 처리하는 정보와 목적</h2>
+    <div class="table"><table>
+      <thead><tr><th>구분</th><th>항목</th><th>목적</th><th>보관</th></tr></thead>
+      <tbody>
+        <tr><td>기기 내 저장(localStorage)</td><td>저장한 상품 목록, 최근 본 상품(최대 50건), 화면 모드(시스템·라이트·다크), 정렬 방식, 선택한 쇼핑몰 필터</td><td>저장함·최근 본 상품과 설정 유지</td><td>이용자가 저장을 취소·기록을 지우거나 브라우저 데이터를 지울 때까지 (운영자에게 전송되지 않음)</td></tr>
+        <tr><td>접속 기록</td><td>IP 주소, 접속 시각, 요청 주소, 브라우저·기기 종류</td><td>페이지 전송, 보안과 장애 대응</td><td>호스팅 사업자(Vercel)의 정책에 따름</td></tr>
+        <tr><td>외부 이미지·링크</td><td>상품 썸네일을 불러올 때 브라우저가 각 쇼핑몰의 이미지 서버에 접속하며 IP 주소·브라우저 정보 등이 전달될 수 있음</td><td>상품 이미지 표시</td><td>각 쇼핑몰의 정책에 따름</td></tr>
+      </tbody>
+    </table></div>
+    <p>상품을 누르면 해당 쇼핑몰의 원문 페이지가 새 탭으로 열리며, 그 이후의 정보 처리에는 해당 쇼핑몰의 개인정보처리방침이 적용됩니다.</p>
+
+    <h2>3. 외부 사업자와 국외 이전</h2>
+    <p>서비스는 아래 사업자의 서버를 이용하므로, 서비스를 이용할 때 위 정보가 네트워크를 통해 국외로 전송되어 처리될 수 있습니다.</p>
+    <ul>
+      <li><strong>Vercel Inc.</strong>: 웹사이트와 상품 목록 파일 호스팅. <a href="https://vercel.com/legal/privacy-policy">Vercel 개인정보처리방침</a></li>
+      <li><strong>각 쇼핑몰(이미지·상품 페이지 제공자)</strong>: 상품 썸네일과 원문 페이지를 제공. 각 쇼핑몰의 개인정보처리방침이 적용됩니다.</li>
+    </ul>
+    <p>운영자는 이용자의 개인정보를 판매하지 않습니다.</p>
+
+    <h2>4. 쿠키</h2>
+    <p>서비스는 운영 목적의 쿠키를 사용하지 않습니다. 기기 내 저장(localStorage)은 위 2항의 설정 유지 목적으로만 쓰이며, 브라우저 설정에서 언제든 지울 수 있습니다.</p>
+
+    <h2>5. 이용자의 권리와 데이터 삭제</h2>
+    <ul>
+      <li>저장함 → <strong>전체 삭제</strong>로 저장한 상품을 모두 지울 수 있습니다.</li>
+      <li>저장함 → 최근 본 상품 → <strong>전체 삭제</strong>로 최근 본 상품 기록을 지울 수 있습니다.</li>
+      <li>브라우저의 사이트 데이터를 지우면 저장된 설정과 목록이 함께 삭제됩니다.</li>
+      <li>개인정보의 열람, 정정, 삭제, 처리정지에 관한 요청은 아래 연락처로 보내 주세요. 운영자는 이용자를 식별할 수 있는 계정 정보를 보관하지 않습니다.</li>
+    </ul>
+
+    <h2>6. 아동의 개인정보</h2>
+    <p>서비스는 만 14세 미만 아동을 대상으로 하지 않으며, 아동의 개인정보를 의도적으로 수집하지 않습니다.</p>
+
+    <h2>7. 안전성 확보 조치</h2>
+    <p>페이지는 암호화된 연결(HTTPS)로 전송하며, 이용자를 식별할 수 있는 정보를 저장하는 자체 서버나 데이터베이스를 운영하지 않습니다.</p>
+
+    <h2>8. 문의처</h2>
+    <p>개인정보 보호 담당: 오늘의쇼핑 운영자<br>이메일: seongjooc@gmail.com</p>
+
+    <h2>9. 방침의 변경</h2>
+    <p>내용이 바뀌면 시행일과 함께 이 페이지에 공지합니다.</p>
+  </main>
+</body>
+</html>
