@@ -41,6 +41,11 @@ work/oneulshopping/
 │  ├─ fonts/PretendardVariable.woff2
 │  ├─ icons/                       favicon.svg · icon-192/512 · maskable · apple-touch-icon
 │  ├─ manifest.json · privacy.html · terms.html
+│  ├─ app-ads.txt                  AdMob app-ads.txt (google.com, pub-6790577552144462, DIRECT, …)
+├─ mobile/                         iOS 앱 패키징 (Capacitor 8 · AdMob 실제 ID · 자세히는 mobile/README.md)
+│  ├─ app.config.json              com.oneulshopping.app · 1.0.0(1) · iOS AdMob 앱 ID/배너/네이티브 ID
+│  ├─ src/                         앱 전용 브리지 (native.js · ads.js · feed.js · native.css) — app/ 원본은 그대로
+│  └─ ios/                         Xcode 프로젝트 (Info.plist GADApplicationIdentifier · NSUserTrackingUsageDescription · AppIcon 1024)
 ├─ collector/
 │  ├─ collect.mjs                  14곳 파서 + 수집 실행 (CLI)
 │  ├─ classify.mjs                 품목 자동 분류기
@@ -49,7 +54,18 @@ work/oneulshopping/
 │  └─ fixtures/                    실제 응답을 잘라 만든 테스트 픽스처 (312KB)
 ├─ tools/capture_v1.py             Playwright 검증 (v1.0)
 ├─ tools/capture_v11.py            Playwright 검증 39항목 + v1.1 스크린샷 8장
+├─ tools/capture_ios_shots.py      iOS App Store 스크린샷 4장 (1179×2556) 캡처 + 합성
+├─ tools/make_ios_icon.py          iOS 앱 아이콘(1024×1024 RGB) · 스플래시 생성
 └─ README.md
+```
+
+## iOS 앱 · App Store 업로드 (v1.0.0)
+
+- **Bundle ID** `com.oneulshopping.app` · 앱 이름 `오늘의쇼핑` · 버전 `1.0.0 (1)` · `https://oneulshopping-app.vercel.app/`
+- **AdMob (iOS 실제 ID)**: 앱 `ca-app-pub-6790577552144462~3677375067` · 배너 `/7118247425` · 네이티브 `/9915480352` (`useTestAds: false`, Android 는 미발급 → 보류)
+- **app-ads.txt**: `https://oneulshopping-app.vercel.app/app-ads.txt`
+- **업로드 워크플로**: `downloads/oneulshopping-ios-release.yml` → GitHub 웹에서 `.github/workflows/ios-release.yml` 로 1회 추가 (Pickle GitHub App 은 workflows 파일 쓰기 불가) → Actions 수동 실행 (`workflow_dispatch`, secrets `ASC_ISSUER_ID` · `ASC_KEY_ID` · `ASC_KEY_P8` · `APPLE_TEAM_ID` — 오늘의탑과 같은 값)
+- **산출물**: `downloads/oneulshopping_ios_61_shot1..4.png` (1179×2556 RGB · Dynamic Island 6.1") · `downloads/오늘의쇼핑_iOS_출시문구.md`
 ```
 
 ## 실행

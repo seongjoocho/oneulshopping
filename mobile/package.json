@@ -1,0 +1,29 @@
+{
+  "name": "oneulshopping-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "오늘의쇼핑 Capacitor 앱 패키징 (iOS)",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "check:release": "node scripts/release-check.mjs",
+    "sync": "npm run build && cap sync",
+    "sync:ios": "npm run build && cap sync ios",
+    "open:ios": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor-community/admob": "^8.5.1",
+    "@capacitor/app": "^8.1.3",
+    "@capacitor/browser": "^8.0.6",
+    "@capacitor/core": "^8.7.2",
+    "@capacitor/ios": "^8.7.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.2",
+    "esbuild": "^0.28.2"
+  }
+}

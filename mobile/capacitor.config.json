@@ -1,0 +1,17 @@
+{
+  "appId": "com.oneulshopping.app",
+  "appName": "오늘의쇼핑",
+  "webDir": "www",
+  "backgroundColor": "#F5F5F7",
+  "zoomEnabled": false,
+  "ios": {
+    "contentInset": "never"
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "css",
+      "initialViewportFitValueHint": "cover",
+      "style": "LIGHT"
+    }
+  }
+}

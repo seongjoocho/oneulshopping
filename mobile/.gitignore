@@ -1,0 +1,10 @@
+node_modules/
+www/
+
+# 서명 키 / 비밀값 (절대 커밋 금지)
+*.jks
+*.keystore
+*.p12
+*.p8
+*.mobileprovision
+keystore.properties

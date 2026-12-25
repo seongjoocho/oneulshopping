@@ -26,5 +26,10 @@ downloads/
 *.key
 collector/*.local.*
 
-# GitHub App(Pickle)은 workflows 파일을 쓸 수 없어 — 성주님이 GitHub 웹에서 1회 추가 (.github/workflows/collect.yml)
+# GitHub App(Pickle)은 workflows 파일을 쓸 수 없어 — 성주님이 GitHub 웹에서 1회 추가 (.github/workflows/collect.yml · ios-release.yml)
 .github/workflows/collect.yml
+.github/workflows/ios-release.yml
+
+# 모바일 빌드 산출물
+mobile/node_modules/
+mobile/www/
