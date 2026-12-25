@@ -774,7 +774,7 @@ export async function collect({ only = null, prevFeed = null, log = console.log 
   const failSites = siteReports.length - okSites;
   const feed = {
     app: '오늘의쇼핑',
-    version: '1.1.0',
+    version: '1.1.1',
     generatedAt: kstIso(),
     generatedAtMs: Date.now(),
     totals: {

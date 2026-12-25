@@ -13,7 +13,7 @@ import {
 import { classify, visibleCategories, CATEGORY_IDS } from './classify.mjs';
 import {
   percentile, reviewNorm, discountNorm, crossNorm, scoreProduct, computeScores, isHot,
-  markCross, sortProducts, brandKey, nameTokens, dedupeProducts, isBundleName,
+  markCross, sortProducts, brandKey, nameTokens, dedupeProducts, isBundleName, colorFreeName, BUNDLE_PENALTY,
 } from './ranking.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -184,7 +184,7 @@ test('halfclub: devalue 평탄 배열 디코딩 · 최종가/원가/할인율', 
 test('classify: 상품명·몰 카테고리로 품목 + other (v1.1 아우터 분리)', () => {
   const c = (name, siteCategory, site) => classify({ name, brand: '', siteCategory, site });
   assert.equal(c('노스페이스 하이브리드 다운'), 'padding');
-  assert.equal(c('아크테릭스 세륨 후디 남성'), 'longsleeve');
+  assert.equal(c('아크테릭스 세륨 후디 남성'), 'padding');
   assert.equal(c('91 SHEARLING JACKET', '여성의류 아우터'), 'outer');
   assert.equal(c('PWC RIBBED TEE', '여성의류 상의'), 'longsleeve');
   assert.equal(c('플라워 그래픽 테디플리스 점퍼'), 'outer');
@@ -199,7 +199,7 @@ test('classify: 상품명·몰 카테고리로 품목 + other (v1.1 아우터 �
   assert.equal(c('미네랄워터 2L*6'), 'food');
   assert.equal(c('접이식 수납 바구니'), 'living');
   assert.equal(c('요석 석회 강력 제거제 500 ml', '특수세정제'), 'living');
-  assert.equal(c('한정수량 [BOSE] 보스 QC 헤드폰', '컴퓨터/디지털 음향기기'), 'living');
+  assert.equal(c('한정수량 [BOSE] 보스 QC 헤드폰', '컴퓨터/디지털 음향기기'), 'other');
   assert.equal(c('알수없는상품명XYZ'), 'other');
   assert.equal(c('무엇이든', null, 'hwahae'), 'beauty');
   assert.equal(c('무엇이든', null, 'musinsa_beauty'), 'beauty');
@@ -475,8 +475,8 @@ test('v1.1 분류: 신발/니트 기타 케이스 — 슬라이드 지퍼백(liv
   assert.equal(C('[MAXZA] 여성 워싱 데님 카라 포켓 니트 가디건', '마쟈'), 'knit');
   assert.equal(C('SIOT4220 페이크 양털 하이넥 집업_Black', '시야쥬'), 'outer');
   assert.equal(C('[BEIGE] SHEY HALF FUR_GREIGE', '토와브'), 'outer');
-  assert.equal(C('여성 모달 (w) Basil Pajama Set', '조스라운지'), 'longsleeve');
-  assert.equal(C('(uni)도미토리 아코디언 파자마 밀크소다', '오끼뜨'), 'longsleeve');
+  assert.equal(C('여성 모달 (w) Basil Pajama Set', '조스라운지'), 'other');
+  assert.equal(C('(uni)도미토리 아코디언 파자마 밀크소다', '오끼뜨'), 'other');
 });
 
 test('v1.1 정가 없음 → 할인율 0 (화면에 할인율을 띄우지 않는다)', () => {
@@ -646,4 +646,112 @@ test('v1.1 가벼운 피드 형식: encodeFeed → cols 배열 한 줄 → decod
   assert.equal(p.bundle, false);
   // 이미 객체 배열이면 그대로 반환
   assert.equal(decodeFeed(feed), feed);
+});
+
+/* ═════════════ v1.1.1 회귀 — 2차 재검수 잔여 결함 ═════════════ */
+
+test('v1.1.1 분류: 잔여 오분류 — 발마칸(단독)·토륨/세륨·후드집업·잠옷/파자마·헤드폰/시계', () => {
+  // 발마칸은 코트 단어가 없어도 아우터 (니트로 새지 않는다)
+  assert.equal(C('울캐시미어 핸드메이드 발마칸 - 블랙', 'BEANPOLE LADIES'), 'outer');
+  assert.equal(C('울캐시 발마칸 코트 - 블랙', 'BEANPOLE LADIES'), 'outer');
+  // 토륨 후디·세륨·Thorium 등 다운 패딩
+  assert.equal(C('토륨 후디 남성 - SEA SALT / AJQFM10657', '아크테릭스'), 'padding');
+  assert.equal(C('Thorium Hoody Men', '아크테릭스'), 'padding');
+  assert.equal(C('세륨 후디 남성', '아크테릭스'), 'padding');
+  // 후드집업은 아우터 (긴팔·니트 아님)
+  assert.equal(C('[2차] 파인 후드집업 니트_3color', '그레이룸'), 'outer');
+  assert.equal(C('Wappen Graphic Motorcycle Hoodie Zip-Up Black', '피뎁트 모터사이클'), 'outer');
+  assert.equal(C('오버핏 Zip-Up Hoodie Black'), 'outer');
+  assert.equal(C('슬리데린 후디드 스웨트 집업 [앰비션 그린]', '슬리데린'), 'outer');
+  // 잠옷·파자마·슬립웨어는 기타 (긴팔 아님)
+  assert.equal(C('[uni] 티세르 FW 신상 피치기모 긴팔 잠옷 파자마 모음전 16colors', '티세르'), 'other');
+  assert.equal(C('[MD추천] 루베리 플라워 여성 잠옷 세트 홈웨어 파자마', '코즈넉'), 'other');
+  assert.equal(C('실크핏 클로에 긴팔 키즈 잠옷 세트', '도씨'), 'other');
+  assert.equal(C('Holiday Blur Pajama Set Brown', '테켓'), 'other');
+  assert.equal(C('Four Season Pajama Pants 08 (5 options)', '조스라운지'), 'other');
+  assert.equal(C('고급 슬립웨어 세트'), 'other');
+  // 헤드폰·이어폰·시계·BOSE는 리빙이 아니라 기타
+  assert.equal(C('한정수량 [BOSE] 보스 QC 헤드폰', '보스', '컴퓨터/디지털 음향기기'), 'other');
+  assert.equal(C('어썸 오벌 시계 블랙 크로크 LL2G25803XGB', '로이드'), 'other');
+  assert.equal(C('로이드 시계 실버'), 'other');
+  assert.equal(C('무선 이어폰 프로'), 'other');
+  assert.equal(C('손목시계 클래식'), 'other');
+  assert.equal(C('스마트워치 밴드'), 'other');
+  assert.equal(C('BOSE 사운드링크 미니'), 'other');
+  // 리빙에 남는 것은 그대로 리빙
+  assert.equal(C('접이식 수납 바구니'), 'living');
+  assert.equal(C('[열탕 소독] 슬라이드 실리콘 지퍼백 1.5 L', '', '저장용기', 'daiso'), 'living');
+});
+
+test('v1.1.1 분류: 패딩·퀼팅 코트 7건→아우터, 점퍼·자켓·숏패딩·롱패딩·푸퍼·토륨 후디는 패딩 유지', () => {
+  for (const name of [
+    '26FW 알파카 블렌드 구스 하프코트',
+    '남성 라이트브라운 프리미엄 충전재 패딩 트렌치 코트 DMTR4DN44W1',
+    '퍼트리밍 하이넥 다운 패딩 코트_M6W1CT1631',
+    '[최초가159,000]26FW 울캐시 블렌디드 패딩 코트',
+    '[최초가239,000원]26FW 윈터 아르젠토 헤링본 퀼팅코트',
+    '하이넥 헤비 퀼팅 롱 야상 코트 - 블랙',
+    '[2만원인하]26FW 올데이코어 울블렌드 체크 보이핏 패딩코트',
+  ]) {
+    assert.equal(C(name), 'outer', `${name} → outer`);
+  }
+  // 점퍼·자켓·숏패딩·롱패딩·푸퍼·토륨 후디는 패딩 유지
+  assert.equal(C('페이크 퍼 카라 트렌치 덕다운 점퍼_BK', '시슬리'), 'padding');
+  assert.equal(C('구스다운 밍크 칼라 트렌치 점퍼 BRAA2PD331'), 'padding');
+  assert.equal(C('여성 폭스 퍼 트렌치 벨티드 덕다운 롱 패딩', '쉬즈미스'), 'padding');
+  assert.equal(C('여성 베이지 덕다운 트렌치형 벨티드 롱 중량다운 패딩 WSJU4D922CM', '헤지스레이디스'), 'padding');
+  assert.equal(C('여성 블랙 탈착 후드 덕다운 롱패딩 WWJU4D942BK', '헤지스골프'), 'padding');
+  assert.equal(C('남성 포켓 포인트 후드 구스 다운 점퍼', '팬텀'), 'padding');
+  assert.equal(C('지센 맥시 야상 패딩 LFFCPB02_BK', '지센'), 'padding');
+  assert.equal(C('토륨 후디 남성 - SEA SALT / AJQFM10657', '아크테릭스'), 'padding');
+  assert.equal(C('숏 푸퍼 자켓'), 'padding');
+});
+
+test('v1.1.1 중복 제거: 같은 몰 색상 접미사·리퍼브 표기만 다른 상품 1건만 (순위 높은 쪽, 리퍼브보다 정품 우선)', () => {
+  // 색상 접미사 비교용 핵심명
+  assert.equal(colorFreeName('플라워 그래픽 테디플리스 점퍼 - 브라운'), colorFreeName('플라워 그래픽 테디플리스 점퍼 - 아이보리'));
+  assert.equal(colorFreeName('26FW [HIS] 발마칸 코트 - 블랙 HRCO6F802BK'), colorFreeName('26FW [HIS] 발마칸 코트 - 네이비 HRCO6F802N2'));
+  assert.equal(colorFreeName('[나야와시 PICK] 폭닥 반터틀풀오버 - 아이보리'), colorFreeName('폭닥 반터틀풀오버 - 그레이'));
+  assert.equal(colorFreeName('[리퍼브] FOX FUR HOODED GOOSE DOWN JACKET [3COLORS]'), colorFreeName('FOX FUR HOODED GOOSE DOWN JACKET [3COLORS]'));
+  assert.equal(colorFreeName('무스탕 - 스카이 블루'), '무스탕');
+  assert.equal(colorFreeName('베른 숄 카라 후드 다운 (black)'), colorFreeName('베른 숄 카라 후드 다운 (camel beige)'));
+  assert.equal(colorFreeName('베른 숄 카라 후드 다운 (black)'), '베른 숄 카라 후드 다운');
+  assert.notEqual(colorFreeName('리버시블 하이넥 숏 무스탕 - 베이지'), colorFreeName('리버시블 하이넥 미디 무스탕 - 베이지'));
+
+  const ssf = { site: 'ssf', siteName: 'SSF샵', brand: '8 seconds' };
+  const wc = { site: 'wconcept', siteName: 'W컨셉', brand: '하시에' };
+  const list = [
+    { ...ssf, id: 'ssf:1', name: '플라워 그래픽 테디플리스 점퍼 - 브라운', price: 29900, url: 'u1', rank: 5, siteTotal: 100 },
+    { ...ssf, id: 'ssf:2', name: '플라워 그래픽 테디플리스 점퍼 - 아이보리', price: 29900, url: 'u2', rank: 12, siteTotal: 100 },
+    { ...ssf, id: 'ssf:3', name: '[나야와시 PICK] 폭닥 반터틀풀오버 - 아이보리', price: 39900, url: 'u3', rank: 4, siteTotal: 100 },
+    { ...ssf, id: 'ssf:4', name: '폭닥 반터틀풀오버 - 그레이', price: 39900, url: 'u4', rank: 30, siteTotal: 100 },
+    { ...ssf, id: 'ssf:5', name: '폭닥 반터틀풀오버 - 브라운', price: 39900, url: 'u5', rank: 80, siteTotal: 100 },
+    // 하프클럽: 색상 뒤에 모델코드가 붙어도 같은 상품
+    { site: 'halfclub', siteName: '하프클럽', brand: '헤지스', id: 'halfclub:1', name: '26FW [HIS] 발마칸 코트 - 블랙 HRCO6F802BK', price: 251400, url: 'u6', rank: 10, siteTotal: 100 },
+    { site: 'halfclub', siteName: '하프클럽', brand: '헤지스', id: 'halfclub:2', name: '26FW [HIS] 발마칸 코트 - 네이비 HRCO6F802N2', price: 251400, url: 'u7', rank: 30, siteTotal: 100 },
+    // W컨셉: 리퍼브가 더 높은 순위여도 정품 우선
+    { ...wc, id: 'wc:1', name: 'FOX FUR HOODED GOOSE DOWN JACKET [3COLORS]', price: 90720, url: 'u8', rank: 6, siteTotal: 200 },
+    { ...wc, id: 'wc:2', name: '[리퍼브] FOX FUR HOODED GOOSE DOWN JACKET [3COLORS]', price: 108000, url: 'u9', rank: 1, siteTotal: 200 },
+    // W컨셉: 괄호 색상만 다른 같은 상품
+    { site: 'wconcept', siteName: 'W컨셉', brand: '앳모어', id: 'wc:3', name: '베른 숄 카라 후드 다운 (black)', price: 271225, url: 'u12', rank: 20, siteTotal: 200 },
+    { site: 'wconcept', siteName: 'W컨셉', brand: '앳모어', id: 'wc:4', name: '베른 숄 카라 후드 다운 (camel beige)', price: 275500, url: 'u13', rank: 40, siteTotal: 200 },
+    // 다른 상품은 유지
+    { ...ssf, id: 'ssf:9', name: '리버시블 하이넥 숏 무스탕 - 베이지', price: 99900, url: 'u10', rank: 70, siteTotal: 100 },
+    { ...ssf, id: 'ssf:10', name: '기모 헤어리 롱스커트 - 라이트 그레이', price: 29900, url: 'u11', rank: 92, siteTotal: 100 },
+  ];
+  const out = dedupeProducts(list);
+  assert.deepEqual(out.map((x) => x.id).sort(), ['halfclub:1', 'ssf:1', 'ssf:10', 'ssf:3', 'ssf:9', 'wc:1', 'wc:3']);
+});
+
+test('v1.1.1 종합 점수: 묶음 상품(연합전·기획전·모음전)은 -12점 감점 → 일반 단품이 1위', () => {
+  const base = { rank: 1, siteTotal: 100, discountRate: 69, crossCount: 1 };
+  const normal = { ...base, id: 'n', name: '남성 울캐시 하이넥 니트' };
+  const bundle = { ...base, id: 'b', name: '[uni] 티세르 FW 신상 피치기모 긴팔 잠옷 파자마 모음전 16colors' };
+  const list = [bundle, normal];
+  computeScores(list);
+  assert.equal(bundle.bundle, true);
+  assert.equal(normal.bundle, false);
+  assert.equal(Math.round((normal.score - bundle.score) * 10) / 10, BUNDLE_PENALTY);
+  assert.equal(scoreProduct({ ...base, bundle: true }), scoreProduct({ ...base, bundle: false }) - BUNDLE_PENALTY);
+  assert.deepEqual(sortProducts(list, 'score').map((x) => x.id), ['n', 'b']);
 });

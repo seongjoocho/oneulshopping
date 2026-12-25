@@ -6,8 +6,15 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 const CAT_LABEL = { all: '전체', padding: '패딩', outer: '아우터', knit: '니트', longsleeve: '긴팔', pants: '바지', shoes: '신발', beauty: '뷰티', living: '리빙', food: '식품', other: '기타' };
 const GUIDE = '인기 순위 + 할인율 + 리뷰 + 여러 몰 동시 인기';
+// 정렬·필터에 따라 헤더 아래 안내 문구를 바꾼다
+const GUIDE_BY_SORT = {
+  score: '인기 순위 62% + 할인율 18% + 리뷰 10% + 동시 인기 10%',
+  popular: '14곳 쇼핑몰 실시간 인기 순위 기준',
+  discount: '정가 대비 할인율 높은 순 (기획전 제외 우선)',
+};
+const GUIDE_CROSS = '같은 브랜드·상품이 2곳 이상 동시 인기';
 const WEIGHTS = { pct: 0.62, discount: 0.18, review: 0.10, cross: 0.10 };
-const EAGER_COUNT = 20; // 첫 화면 20개(히어로 1 + 그리드 19)는 즉시 로드
+const EAGER_COUNT = 24; // 첫 화면 24개(히어로 1 + 그리드 23)는 즉시 로드 (정렬 전환 시 상단 카드도 바로 채운다)
 const PAGE = 60;
 const LS = { saved: 'osho.saved.v1', recent: 'osho.recent.v1', theme: 'osho.theme.v1', sort: 'osho.sort.v1', malls: 'osho.malls.v1' };
 
@@ -124,7 +131,8 @@ function expandFeed(data) {
 }
 
 async function loadFeed(silent = false) {
-  const res = await fetch(`./data/feed.json?t=${Date.now()}`, { cache: 'no-store' });
+  // index.html 의 <link rel="preload" href="./data/feed.json" as="fetch" crossorigin="anonymous"> 와 같은 주소로 요청해 프리로드를 그대로 쓴다
+  const res = await fetch('./data/feed.json', { cache: 'no-store' });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
   if (!data || !Array.isArray(data.products)) throw new Error('데이터 형식 오류');
@@ -295,6 +303,16 @@ function wireThumbImg(img) {
   }
 }
 
+// 이미 만들어 둔 카드가 정렬 전환으로 화면 상단에 올라오면 lazy 교차를 기다리지 않고 바로 src를 채운다
+function promoteThumbImg(img) {
+  if (img.dataset.src) {
+    if (thumbObserver) thumbObserver.unobserve(img);
+    img.src = img.dataset.src;
+    delete img.dataset.src;
+  }
+  img.loading = 'eager';
+}
+
 function syncItemChrome(el, p, n) {
   const rank = el.querySelector('.rank');
   if (rank) { rank.textContent = String(n); rank.classList.toggle('top', n <= 3); }
@@ -317,6 +335,7 @@ function itemEl(p, n, eager = false) {
     $$('.thumb img', el).forEach(wireThumbImg);
     cardPool.set(p.id, el);
   }
+  if (eager) $$('.thumb img', el).forEach(promoteThumbImg);
   syncItemChrome(el, p, n);
   return el;
 }
@@ -341,7 +360,7 @@ function renderFeed() {
   if (shown.length > 1) {
     const listEl = $('#list', feedEl);
     const frag = document.createDocumentFragment();
-    // 첫 화면 20개(히어로 1 + 그리드 19)는 loading="eager"로 즉시 로드
+    // 첫 화면 24개(히어로 1 + 그리드 23)는 loading="eager"로 즉시 로드
     for (let i = 1; i < shown.length; i++) frag.appendChild(itemEl(shown[i], i + 1, i < EAGER_COUNT));
     listEl.appendChild(frag);
   }
@@ -415,7 +434,7 @@ function renderSettings() {
         <li><span>여러 몰 동시 인기</span><b>${pct(w.cross)}</b></li>
       </ul>
       <p class="set-note" style="margin-top:10px">${esc(GUIDE)}로 100점 만점을 매겨요. 몰마다 규모가 달라서 절대 순위 대신 <strong>그 몰 안에서의 인기 순위</strong>로 비교하고, 리뷰 정보가 없는 몰은 그 항목을 빼고 나머지로 다시 계산해요.</p>
-      <p class="set-note" style="margin-top:8px"><strong>인기순</strong> = 몰 안 인기 순위가 높은 순 · <strong>할인순</strong> = 할인율 높은 순(연합전·기획전처럼 묶음 상품은 뒤로) · <strong>지금 화제</strong> = 여러 곳 동시 인기이거나 할인 40% 이상(또는 3위 안 + 20% 이상) · <strong>N곳 인기</strong> = 같은 상품이 2곳 이상 랭킹에 오른 것.</p>
+      <p class="set-note" style="margin-top:8px"><strong>인기순</strong> = 몰 안 인기 순위가 높은 순 · <strong>할인순</strong> = 할인율 높은 순(연합전·기획전처럼 묶음 상품은 뒤로) · <strong>묶음 상품</strong>(연합전·기획전·모음전)은 종합 점수에서도 12점 감점 · <strong>지금 화제</strong> = 여러 곳 동시 인기이거나 할인 40% 이상(또는 3위 안 + 20% 이상) · <strong>N곳 인기</strong> = 같은 상품이 2곳 이상 랭킹에 오른 것.</p>
     </section>
 
     <section class="set-sec">
@@ -436,6 +455,20 @@ function renderSettings() {
 
     <p class="foot-note">오늘의쇼핑 v${esc(s.version)} · ${esc(kstHM(s.generatedAtMs))} 갱신 (${esc(relTime(s.generatedAtMs))}) · 저장함과 최근 본 상품은 이 기기에만 저장돼요.</p>
   </div>`;
+}
+
+/* ───────────── 헤더 안내 문구 ───────────── */
+
+function guideText() {
+  if (state.cross) return GUIDE_CROSS;
+  return GUIDE_BY_SORT[state.sort] || GUIDE_BY_SORT.score;
+}
+
+function updateGuideLine() {
+  const el = $('#guideLine');
+  if (!el) return;
+  el.textContent = guideText();
+  el.title = `${GUIDE} · 인기순 = 몰 안 인기 순위 · 할인순 = 할인율(묶음 상품 뒤로) · N곳 인기 = 여러 몰 동시 인기`;
 }
 
 /* ───────────── 헤더 상태 ───────────── */
@@ -540,6 +573,7 @@ function render() {
   else if (state.view === 'saved') renderSaved();
   else renderSettings();
   syncChips();
+  updateGuideLine();
   updateHeaderStats();
   requestAnimationFrame(syncAllSegs);
 }
@@ -801,8 +835,7 @@ function boot() {
   syncChips();
   bindEvents();
 
-  $('#guideLine').textContent = '종합 = 인기 순위 62% + 할인율 18% + 리뷰 10% + 동시 인기 10%';
-  $('#guideLine').title = `${GUIDE} · 인기순 = 몰 안 인기 순위 · 할인순 = 할인율(묶음 상품 뒤로) · N곳 인기 = 여러 몰 동시 인기`;
+  updateGuideLine();
 
   loadFeed()
     .then(() => { renderChips(); setView('rank'); onScroll(); })

@@ -5,9 +5,11 @@
 //   ② 할인율           18%  — 50% 이상이면 만점
 //   ③ 리뷰·평점        10%  — 리뷰/평점 데이터가 있는 몰만 반영(없으면 가중치에서 제외)
 //   ④ 여러 곳 동시 인기 10%  — 같은 상품이 2곳 인기면 0.5, 3곳 이상이면 1.0
+//   ⑤ 묶음 상품 감점        — 연합전·기획전·모음전(bundle)은 종합 점수에서 -12점 (단품이 자연스럽게 1위)
 //   → 있는 신호만으로 가중 평균을 다시 정규화한다.
 
 export const WEIGHTS = { pct: 0.62, discount: 0.18, review: 0.10, cross: 0.10 };
+export const BUNDLE_PENALTY = 12;
 export const GUIDE = '인기 순위 + 할인율 + 리뷰 + 여러 몰 동시 인기';
 
 export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -175,6 +177,35 @@ function fullNameKey(name) {
     .trim();
 }
 
+// 끝에 붙는 색상 접미사 — ' - 블랙', ' - 스카이 블루', ' - 블랙 HRCO6F802BK'(색상 뒤 모델코드), ' - 블랙 / A236950GHBZ9XX'
+const COLOR_WORDS = '스카이\\s*블루|라이트\\s*그레이|다크\\s*그레이|베이비\\s*핑크|올리브\\s*그린|블랙|아이보리|그레이|베이지|브라운|네이비|카키|화이트|핑크|차콜|레드|옐로우|민트|퍼플|올리브|라벤더|와인|버건디|카멜|크림|오트밀|실버|골드|그린|블루|애쉬|멜란지|연청|중청|흑청|먹색|버터|초코|밀크|black|ivory|grey|gray|beige|brown|navy|khaki|white|pink|charcoal|sky\\s*blue|camel|cream|mint|red|yellow|green|blue|silver|gold|olive|lavender|wine|burgundy|oatmeal|ash|melange|butter|chocolate';
+const COLOR_SUFFIX_RE = new RegExp(`\\s*[-–—_/]\\s*(?:${COLOR_WORDS})(?:\\s*[/,]?\\s*[A-Za-z0-9][A-Za-z0-9._-]{2,})?\\s*$`, 'i');
+// 끝에 붙는 괄호 색상 — '(black)', '(camel beige)', '[BLACK]'
+const COLOR_BRACKET_RE = new RegExp(`(?:\\s*[\\[(]\\s*(?:${COLOR_WORDS})(?:\\s+(?:${COLOR_WORDS}))*\\s*[\\])])+\\s*$`, 'i');
+
+/** 색상 접미사·리퍼브 표기를 벗긴 비교용 핵심명 (같은 몰 색상별 중복 판정용) */
+export function colorFreeName(name) {
+  let s = String(name || '').normalize('NFKC');
+  s = s.replace(/\[\s*리퍼브\s*\]|\(\s*리퍼브\s*\)/gi, ' ');
+  s = s.replace(/(^|\s|\[|\()리퍼브(?=\s|$|\)|\])/g, ' ');
+  s = s.replace(COLOR_BRACKET_RE, ' ');
+  s = s.replace(COLOR_SUFFIX_RE, ' ');
+  s = coreName(s);
+  s = s.replace(/(^|\s)(리퍼브|refurb|refurbished)(?=\s|$)/gi, ' ');
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+/** 색상 접미사나 리퍼브 표기가 실제로 있는 이름인지 (그런 상품끼리만 색상 키로 묶는다) */
+function hasVariantSuffix(name) {
+  const raw = String(name || '').normalize('NFKC');
+  return /리퍼브|(?<![a-z])refurb(?:ished)?(?![a-z])/i.test(raw) || COLOR_SUFFIX_RE.test(raw) || COLOR_BRACKET_RE.test(raw);
+}
+
+/** 리퍼브(재고·반품) 상품 표기 여부 */
+function isRefurb(p) {
+  return /리퍼브|(?<![a-z])refurb(?:ished)?(?![a-z])/i.test(String(p.name || ''));
+}
+
 /** 중복 판정 키 목록 — 하나라도 같으면 같은 상품으로 본다 */
 export function dedupeKeys(p) {
   const keys = [];
@@ -202,9 +233,17 @@ function betterOf(a, b) {
   return a;
 }
 
+/** 같은 상품 중 무엇을 남길지 — 리퍼브보다 정품 우선, 그 다음 몰 안 순위가 더 높은 쪽(동률이면 더 싼 쪽) */
+function pickBetter(cur, cand) {
+  const rc = isRefurb(cur);
+  const rd = isRefurb(cand);
+  if (rc !== rd) return rd ? cur : cand;
+  return betterOf(cur, cand) === cand ? cand : cur;
+}
+
 /**
- * 중복 제거 — ① 같은 URL(무신사·무신사 뷰티 교차 포함) ② 같은 몰 같은 상품(옵션·색상) 중복.
- * 각 묶음에서 몰 안 순위가 가장 높은 1건만 남긴다.
+ * 중복 제거 — ① 같은 URL(무신사·무신사 뷰티 교차 포함) ② 같은 몰 같은 상품(옵션·색상·리퍼브) 중복.
+ * 각 묶음에서 정품 우선 · 몰 안 순위가 가장 높은 1건만 남긴다.
  */
 export function dedupeProducts(products) {
   const n = products.length;
@@ -228,11 +267,29 @@ export function dedupeProducts(products) {
       else first.set(k, i);
     }
   }
+  // 색상 접미사·리퍼브 표기만 다른 같은 몰 같은 상품 (가격 무관) —
+  // 묶음 안에 그런 표기가 있는 경우에만 묶는다 (1pack/2pack처럼 괄호 옵션만 다른 상품 오병합 방지)
+  const cfGroups = new Map();
+  for (let i = 0; i < n; i++) {
+    const p = products[i];
+    const bk = brandKey(p.brand);
+    if (!bk) continue;
+    const cf = colorFreeName(p.name);
+    if (!cf) continue;
+    const k = `c:${p.site}|${bk}|${cf}`;
+    if (!cfGroups.has(k)) cfGroups.set(k, []);
+    cfGroups.get(k).push(i);
+  }
+  for (const idxs of cfGroups.values()) {
+    if (idxs.length < 2) continue;
+    if (!idxs.some((i) => hasVariantSuffix(products[i].name))) continue;
+    for (let j = 1; j < idxs.length; j++) union(idxs[0], idxs[j]);
+  }
   const best = new Map();
   for (let i = 0; i < n; i++) {
     const r = find(i);
     const cur = best.get(r);
-    best.set(r, cur === undefined ? i : (betterOf(products[cur], products[i]) === products[i] ? i : cur));
+    best.set(r, cur === undefined ? i : (pickBetter(products[cur], products[i]) === products[i] ? i : cur));
   }
   const keep = new Set();
   for (const idx of best.values()) keep.add(idx);
@@ -279,7 +336,9 @@ export function scoreProduct(p) {
     sum += WEIGHTS.review * rev;
     wsum += WEIGHTS.review;
   }
-  return round1((sum / wsum) * 100);
+  let score = round1((sum / wsum) * 100);
+  if (p.bundle) score = Math.max(0, round1(score - BUNDLE_PENALTY)); // 묶음 상품(연합전·기획전·모음전) 소폭 감점
+  return score;
 }
 
 /** '지금 화제' — 여러 곳 동시 인기 / 큰 할인 / 상위권 + 할인 */
@@ -295,10 +354,10 @@ export function isBundleName(name) {
 /** 모든 상품의 점수·백분위·화제 여부·묶음 여부를 계산 (제자리 갱신 + 반환) */
 export function computeScores(products) {
   for (const p of products) {
+    p.bundle = p.bundle ?? isBundleName(p.name); // 점수 계산 전에 묶음 여부를 먼저 확정
     p.pct = Math.round(percentile(p.rank, p.siteTotal) * 1000) / 1000;
     p.score = scoreProduct(p);
     p.hot = isHot(p);
-    p.bundle = p.bundle ?? isBundleName(p.name);
   }
   return products;
 }
