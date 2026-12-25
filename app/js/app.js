@@ -1,10 +1,23 @@
-// 오늘의쇼핑(오쇼) v1.0 — 프론트엔드 (무의존성 ES 모듈)
+// 오늘의쇼핑(오쇼) v1.2 — 프론트엔드 (무의존성 ES 모듈)
 // 데이터: ./data/feed.json (수집기가 60분마다 갱신)
+// v1.2: 히어로 수동 스와이프 캐러셀(3장) · 3:4 사진 카드 그리드 · 2단 카테고리 시트
 
+const APP_VERSION = '1.2';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-const CAT_LABEL = { all: '전체', padding: '패딩', outer: '아우터', knit: '니트', longsleeve: '긴팔', pants: '바지', shoes: '신발', beauty: '뷰티', living: '리빙', food: '식품', other: '기타' };
+const CAT_LABEL = { all: '전체', padding: '패딩', outer: '아우터', knit: '니트', longsleeve: '긴팔', pants: '바지', shoes: '신발', other: '기타', beauty: '뷰티', living: '리빙', food: '식품' };
+
+// 2단 카테고리 — 왼쪽 대분류 / 오른쪽 중분류(실제 feed.json 의 상품 category id 와 1:1)
+const CAT_ORDER = ['padding', 'outer', 'knit', 'longsleeve', 'pants', 'shoes', 'other', 'beauty', 'living', 'food'];
+const MAJORS = [
+  { id: 'all', label: '전체', cats: CAT_ORDER },
+  { id: 'fashion', label: '패션', cats: ['padding', 'outer', 'knit', 'longsleeve', 'pants', 'shoes', 'other'] },
+  { id: 'beauty', label: '뷰티', cats: ['beauty'] },
+  { id: 'life', label: '라이프·푸드', cats: ['living', 'food'] },
+];
+const MAJOR_OF = Object.fromEntries(MAJORS.filter((m) => m.id !== 'all').flatMap((m) => m.cats.map((c) => [c, m.id])));
+
 const GUIDE = '인기 순위 + 할인율 + 리뷰 + 여러 몰 동시 인기';
 // 정렬·필터에 따라 헤더 아래 안내 문구를 바꾼다
 const GUIDE_BY_SORT = {
@@ -14,12 +27,13 @@ const GUIDE_BY_SORT = {
 };
 const GUIDE_CROSS = '같은 브랜드·상품이 2곳 이상 동시 인기';
 const WEIGHTS = { pct: 0.62, discount: 0.18, review: 0.10, cross: 0.10 };
-const EAGER_COUNT = 24; // 첫 화면 24개(히어로 1 + 그리드 23)는 즉시 로드 (정렬 전환 시 상단 카드도 바로 채운다)
+const EAGER_COUNT = 24; // 첫 화면 그리드 24개는 즉시 로드 (정렬 전환 시 상단 카드도 바로 채운다)
 const PAGE = 60;
 const LS = { saved: 'osho.saved.v1', recent: 'osho.recent.v1', theme: 'osho.theme.v1', sort: 'osho.sort.v1', malls: 'osho.malls.v1' };
 
 const state = {
-  view: 'rank', // rank | beauty | saved | settings
+  view: 'rank', // rank | saved | settings
+  major: 'all', // all | fashion | beauty | life — 상단 칩에 보여 줄 중분류 묶음
   category: 'all',
   sort: 'score',
   malls: [],
@@ -35,6 +49,9 @@ const state = {
 let feed = null;
 let productIndex = new Map();
 let toastTimer = 0;
+let catCounts = {};
+let totalCount = 0;
+let catSheetMajor = 'all';
 
 /* ───────────── 저장소 ───────────── */
 
@@ -130,6 +147,119 @@ function expandFeed(data) {
   return data;
 }
 
+function countCategories() {
+  catCounts = {};
+  for (const p of feed.products) {
+    const c = p.category || 'other';
+    catCounts[c] = (catCounts[c] || 0) + 1;
+  }
+  totalCount = feed.products.length;
+  // 사라진 카테고리가 선택돼 있으면 전체로 되돌린다
+  if (state.category !== 'all' && !catCounts[state.category]) { state.category = 'all'; state.major = 'all'; }
+}
+
+/* ───────────── 몰별 가격 비교 (N곳 인기 교차 상품 → 오퍼 묶기) ───────────── */
+// 수집기 ranking.mjs 의 교차 매칭 규칙(상품명 토큰·브랜드·숫자 모델)을 그대로 옮겨,
+// feed.json 의 crossCount ≥ 2 상품들끼리 같은 상품을 묶어 몰별 가격 오퍼 목록을 만든다.
+const STOP = new Set([
+  '남성', '여성', '공용', 'unisex', '무료배송', '세일', '기획', '신상', '단독', '특가', '최초가', '할인',
+  '정품', '공식', '한정', '리오더', '베스트', 'best', 'sale', 'new', 'women', 'men', '기획전', '증정',
+  '사은품', '선물', '세트', 'set', 'pack', '추가', '출시', '품절', '예약', '당일', '새벽', '무료', '배송',
+  'color', 'colors', '컬러',
+]);
+const QUALIFIER_RE = /주니어|키즈|리틀키즈|유아|아동|성인|남아|여아|슬림|와이드|오버핏|크롭|롱|숏|미니|맥시|기모|안기모|기장|색상|컬러|color/i;
+
+function normText(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFKC')
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    .replace(/[^a-z0-9가-힣]+/g, ' ')
+    .trim();
+}
+function brandKey(brand) {
+  const k = normText(brand).replace(/\s+/g, '');
+  return k.length >= 1 ? k : '';
+}
+function nameTokens(name) {
+  const out = [];
+  for (const t of normText(name).split(/\s+/)) {
+    if (t.length < 2) continue;
+    if (STOP.has(t)) continue;
+    if (/^\d+$/.test(t) && t.length < 3) continue;
+    if (/^[a-z]{1,2}$/.test(t) && t !== 'acg') continue;
+    if (!out.includes(t)) out.push(t);
+  }
+  return out;
+}
+function prepMatch(p) {
+  if (p._bk === undefined) {
+    p._bk = brandKey(p.brand);
+    p._tokens = nameTokens(p.name).filter((t) => !(p._bk && p._bk.includes(t)));
+  }
+  return p;
+}
+function isSameProduct(a, b) {
+  prepMatch(a); prepMatch(b);
+  const ta = a._tokens, tb = b._tokens;
+  if (!ta.length || !tb.length) return false;
+  const ba = a._bk, bb = b._bk;
+  if (ba && bb && ba !== bb) return false;
+  let shared = 0;
+  for (const t of ta) if (tb.includes(t)) shared += 1;
+  if (!shared) return false;
+  const na = ta.filter((t) => /\d/.test(t));
+  const nb = tb.filter((t) => /\d/.test(t));
+  if (na.length && nb.length && !na.some((t) => tb.includes(t))) return false;
+  const jac = shared / (ta.length + tb.length - shared);
+  if (ba && bb) {
+    const sa = normText(a.name).replace(/\s+/g, '');
+    const sb = normText(b.name).replace(/\s+/g, '');
+    const short = sa.length <= sb.length ? sa : sb;
+    const long = sa.length <= sb.length ? sb : sa;
+    if (short.length >= 8 && long.includes(short)) {
+      const extra = long.replace(short, '');
+      if (!QUALIFIER_RE.test(extra)) return true;
+    }
+    if (shared >= 2 && jac >= 0.6) return true;
+    if (shared >= 1 && jac >= 0.8) return true;
+    return false;
+  }
+  return shared >= 3 && jac >= 0.8;
+}
+
+let offersByProduct = new Map(); // 상품 id → 가격 낮은 순 오퍼 배열 (교차 상품만)
+function buildCrossOffers() {
+  offersByProduct = new Map();
+  if (!feed) return;
+  const cross = feed.products.filter((p) => (p.crossCount || 1) >= 2);
+  if (cross.length < 2) return;
+  const n = cross.length;
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (cross[i].site === cross[j].site) continue;
+      if (find(i) === find(j)) continue;
+      if (isSameProduct(cross[i], cross[j])) parent[find(j)] = find(i);
+    }
+  }
+  const groups = new Map();
+  cross.forEach((p, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(p); });
+  for (const g of groups.values()) {
+    if (new Set(g.map((x) => x.site)).size < 2) continue;
+    // 몰별로 가장 저렴한 오퍼 하나씩 → 가격 낮은 순 (몰별 가격 비교)
+    const bySite = new Map();
+    for (const o of g) {
+      const cur = bySite.get(o.site);
+      if (!cur || o.price < cur.price || (o.price === cur.price && o.score > cur.score)) bySite.set(o.site, o);
+    }
+    const mallOffers = [...bySite.values()].sort((a, b) => a.price - b.price || b.score - a.score || String(a.id).localeCompare(String(b.id)));
+    if (mallOffers.length < 2) continue;
+    for (const p of g) offersByProduct.set(p.id, mallOffers);
+  }
+}
+
 async function loadFeed(silent = false) {
   // index.html 의 <link rel="preload" href="./data/feed.json" as="fetch" crossorigin="anonymous"> 와 같은 주소로 요청해 프리로드를 그대로 쓴다
   const res = await fetch('./data/feed.json', { cache: 'no-store' });
@@ -138,6 +268,8 @@ async function loadFeed(silent = false) {
   if (!data || !Array.isArray(data.products)) throw new Error('데이터 형식 오류');
   feed = expandFeed(data);
   productIndex = new Map(feed.products.map((p) => [p.id, p]));
+  countCategories();
+  buildCrossOffers();
   // 저장함·최근 본 상품 중 사라진 상품 정리
   state.saved = state.saved.filter((id) => productIndex.has(id));
   state.recent = state.recent.filter((id) => productIndex.has(id));
@@ -146,10 +278,23 @@ async function loadFeed(silent = false) {
   if (!silent) render();
 }
 
+/* ───────────── 카테고리 (2단) ───────────── */
+
+function majorCats(majorId) {
+  const m = MAJORS.find((x) => x.id === majorId) || MAJORS[0];
+  return m.cats.filter((c) => (catCounts[c] || 0) > 0);
+}
+function majorLabel(id) {
+  return (MAJORS.find((m) => m.id === id) || MAJORS[0]).label;
+}
+function majorCount(id) {
+  return id === 'all' ? totalCount : majorCats(id).reduce((s, c) => s + (catCounts[c] || 0), 0);
+}
+
 /* ───────────── 필터 · 목록 ───────────── */
 
 function activeCategory() {
-  return state.view === 'beauty' ? 'beauty' : state.category;
+  return state.category;
 }
 function currentList() {
   if (!feed) return [];
@@ -179,32 +324,75 @@ function toolsHtml(p) {
     + `<button class="tool-btn" type="button" data-share="${esc(p.id)}" aria-label="공유" title="공유">${ICO_SHARE}</button>`;
 }
 
-function thumbHtml(p, cls = '', eager = false) {
-  if (eager) return `<span class="thumb ${cls}"><img src="${esc(p.image)}" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer"><span class="thumb-fb" aria-hidden="true">오쇼</span></span>`;
-  return `<span class="thumb ${cls}"><img data-src="${esc(p.image)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"><span class="thumb-fb" aria-hidden="true">오쇼</span></span>`;
+/* ───────────── 이미지 프레임 (3:4 · 스켈레톤 · contain 자동 감지) ───────────── */
+
+// 썸네일은 화면 근처(±600px)에 들어올 때 미리 불러온다
+const thumbObserver = ('IntersectionObserver' in window) ? new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    const img = entry.target;
+    thumbObserver.unobserve(img);
+    if (img.dataset.src) { img.src = img.dataset.src; delete img.dataset.src; }
+  }
+}, { rootMargin: '600px 0px' }) : null;
+
+function wireThumbImg(img) {
+  const frame = img.parentElement;
+  const finish = (ok) => {
+    if (!frame) return;
+    frame.classList.remove('is-loading');
+    if (!ok) { frame.classList.add('is-broken'); return; }
+    frame.classList.remove('is-broken');
+    frame.classList.add('is-loaded');
+    // 누끼·식품·패키지·가로로 긴 이미지(가로/세로 > 1.25)는 잘리지 않게 contain 으로
+    const w = img.naturalWidth, h = img.naturalHeight;
+    frame.classList.toggle('is-contain', !!(w && h && w / h > 1.25));
+  };
+  img.addEventListener('load', () => finish(true));
+  img.addEventListener('error', () => finish(false), { once: true });
+  if (img.dataset.src) {
+    if (frame) frame.classList.add('is-loading');
+    if (thumbObserver) thumbObserver.observe(img);
+    else { img.src = img.dataset.src; delete img.dataset.src; }
+  } else if (img.getAttribute('src')) {
+    if (img.complete && img.naturalWidth) finish(true);
+    else if (img.complete && !img.naturalWidth) finish(false);
+    else if (frame) frame.classList.add('is-loading');
+  }
 }
 
-function itemHtml(p, n, eager = false) {
-  const meta = [];
-  meta.push(`<span class="mall">${esc(p.siteName)}</span>`);
-  if ((p.crossCount || 1) >= 2) meta.push(`<span class="cross">⚡ ${p.crossCount}곳 인기</span>`);
-  if (p.bundle) meta.push(`<span class="bundle-tag">기획전</span>`);
-  if (p.brand) meta.push(`<span class="brand">${esc(p.brand)}</span>`);
-  return `<article class="item">
-    <a class="item-link" href="${esc(p.url)}" target="_blank" rel="noopener nofollow" data-open="${esc(p.id)}" aria-label="${esc(p.name)} 원문 열기">
-      <span class="rank ${n <= 3 ? 'top' : ''}">${n}</span>
-      ${thumbHtml(p, '', eager)}
-      <span class="body">
-        <span class="meta">${meta.join('')}</span>
-        <span class="p-name">${esc(p.name)}</span>
-        <span class="prices"><span class="price">${won(p.price)}</span>${p.originalPrice ? `<s class="orig">${won(p.originalPrice)}</s>` : ''}</span>
-      </span>
-    </a>
-    <div class="side">
-      ${discHtml(p)}
-      <div class="tools">${toolsHtml(p)}</div>
-    </div>
-  </article>`;
+// 이미 만들어 둔 카드가 정렬 전환으로 화면 상단에 올라오면 lazy 교차를 기다리지 않고 바로 src를 채운다
+function promoteThumbImg(img) {
+  if (img.dataset.src) {
+    if (thumbObserver) thumbObserver.unobserve(img);
+    img.src = img.dataset.src;
+    delete img.dataset.src;
+  }
+  img.loading = 'eager';
+}
+
+/* ───────────── 히어로 캐러셀 (3장 · 수동 스와이프) ───────────── */
+
+function heroSlideMeta(s, cat) {
+  const p = s.p;
+  const label = cat === 'all' ? '전체' : (CAT_LABEL[cat] || '전체');
+  if (s.kind === 'top') {
+    const kicker = state.sort === 'discount' ? '오늘 최고 할인 특가'
+      : state.sort === 'popular' ? '지금 가장 많이 보는 상품'
+      : state.cross ? '여러 곳에서 동시에 인기'
+      : state.hot ? '오늘 가장 화제인 상품'
+      : '오늘 가장 잘나가는 상품';
+    return { badge: heroBadgeText(cat), kicker };
+  }
+  if (s.kind === 'deal') {
+    const diff = (p.originalPrice > p.price) ? p.originalPrice - p.price : 0;
+    return { badge: '오늘 최고 할인', kicker: '정가 대비 할인율 1위 · 단품 특가', diff };
+  }
+  if (s.kind === 'cross') {
+    const n = p.crossCount || 2;
+    return { badge: `${n}곳 동시 인기 1위`, kicker: '여러 쇼핑몰에서 나란히 인기' };
+  }
+  return { badge: `${label} 2위`, kicker: '아쉽게 1위 다음 · 오늘의 2위' };
 }
 
 // 1위 배지·칩 문구를 지금 정렬/필터와 맞춘다
@@ -217,55 +405,184 @@ function heroBadgeText(cat) {
   return `${label} 1위`;
 }
 
-function heroFootHtml(p) {
-  if (state.sort === 'discount') {
-    const diff = p.originalPrice && p.originalPrice > p.price ? p.originalPrice - p.price : 0;
-    return diff ? `<span class="diff-chip">정가 대비 -${won(diff)}</span>` : '';
+function heroSlides(list) {
+  const slides = [];
+  const used = new Set();
+  // 슬라이드 1 — 지금 목록의 1위 (기본: 오늘 종합 1위)
+  const first = list[0];
+  if (first) { slides.push({ p: first, kind: 'top' }); used.add(first.id); }
+  // 슬라이드 2 — 오늘 최고 할인 특가 (실제 정가 대비 할인율 1위 단품 · 기획전 제외)
+  const deals = list.filter((p) => !p.bundle && p.originalPrice > p.price && p.discountRate > 0 && !used.has(p.id))
+    .sort((a, b) => (b.discountRate || 0) - (a.discountRate || 0) || b.score - a.score || String(a.id).localeCompare(String(b.id)));
+  if (deals.length) { slides.push({ p: deals[0], kind: 'deal' }); used.add(deals[0].id); }
+  // 슬라이드 3 — N곳 동시 인기 1위, 없으면 종합 2위
+  const cross = list.filter((p) => (p.crossCount || 1) >= 2 && !used.has(p.id)).sort(CMP.score)[0];
+  if (cross) { slides.push({ p: cross, kind: 'cross' }); used.add(cross.id); }
+  else {
+    const second = list.find((p) => !used.has(p.id));
+    if (second) slides.push({ p: second, kind: 'second' });
   }
-  if (state.sort === 'score') return `<span class="score-chip">종합 ${Number(p.score).toFixed(1)}점</span>`;
-  return '';
+  return slides;
 }
 
-function heroHtml(p, cat) {
-  return `<section class="hero">
-    <a class="hero-link" href="${esc(p.url)}" target="_blank" rel="noopener nofollow" data-open="${esc(p.id)}" aria-label="${esc(p.name)} 원문 열기">
+function heroFootHtml(s, meta) {
+  const p = s.p;
+  const bits = [];
+  const disc = discHtml(p, 'big');
+  if (disc) bits.push(disc);
+  if (s.kind === 'deal' && meta.diff) bits.push(`<span class="diff-chip">정가 대비 -${won(meta.diff)}</span>`);
+  else if (s.kind === 'cross' || state.sort === 'score') bits.push(`<span class="score-chip">종합 ${Number(p.score).toFixed(1)}점</span>`);
+  else if (state.sort === 'discount' && p.originalPrice > p.price) bits.push(`<span class="diff-chip">정가 대비 -${won(p.originalPrice - p.price)}</span>`);
+  return bits.join('');
+}
+
+function heroSlideHtml(s, i, total) {
+  const p = s.p;
+  const meta = heroSlideMeta(s, activeCategory());
+  return `<article class="hero-slide" data-kind="${s.kind}" role="group" aria-roledescription="slide" aria-label="${i + 1} / ${total}">
       <div class="hero-top">
-        <span class="hero-badge">${esc(heroBadgeText(cat))}</span>
+        <span class="hero-badge">${esc(meta.badge)}</span>
         <span class="mall">${esc(p.siteName)}</span>
         ${(p.crossCount || 1) >= 2 ? `<span class="cross">⚡ ${p.crossCount}곳 인기</span>` : ''}
-        ${p.bundle ? `<span class="bundle-tag">기획전</span>` : ''}
+        ${p.bundle ? '<span class="bundle-tag">기획전</span>' : ''}
       </div>
-      <div class="hero-body">
-        ${thumbHtml(p, 'hero-thumb', true)}
-        <div class="hero-main">
-          <div class="hero-brand">${esc(p.brand)}</div>
-          <h3 class="hero-name">${esc(p.name)}</h3>
-          <div class="prices">
-            <span class="price">${won(p.price)}</span>
-            ${p.originalPrice ? `<s class="orig">${won(p.originalPrice)}</s>` : ''}
+      <a class="hero-link" href="${esc(p.url)}" target="_blank" rel="noopener nofollow" data-open="${esc(p.id)}" aria-label="${esc(p.name)} ${(p.crossCount || 1) >= 2 ? '몰별 가격 비교 보기' : '원문 열기'}">
+        <div class="hero-body">
+          <span class="thumb hero-thumb"><img src="${esc(p.image)}" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer"><span class="thumb-fb" aria-hidden="true">오쇼</span></span>
+          <div class="hero-main">
+            <div class="hero-kicker">${esc(meta.kicker)}</div>
+            ${p.brand ? `<div class="hero-brand">${esc(p.brand)}</div>` : ''}
+            <h3 class="hero-name">${esc(p.name)}</h3>
+            <div class="prices">
+              <span class="price">${won(p.price)}</span>
+              ${p.originalPrice > p.price ? `<s class="orig">${won(p.originalPrice)}</s>` : ''}
+            </div>
           </div>
         </div>
+      </a>
+      <div class="hero-foot">
+        ${heroFootHtml(s, meta)}
+        <div class="hero-tools">${toolsHtml(p)}</div>
       </div>
-    </a>
-    <div class="hero-foot">
-      ${discHtml(p, 'big')}
-      ${heroFootHtml(p)}
-      <div class="hero-tools">${toolsHtml(p)}</div>
-    </div>
-  </section>`;
+    </article>`;
 }
 
-function feedTitle(list) {
+function heroCarouselHtml(slides) {
+  const multi = slides.length > 1;
+  const arrows = multi
+    ? `<button class="hero-arrow prev" type="button" data-hero-dir="-1" aria-label="이전 추천" title="이전 추천"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>`
+      + `<button class="hero-arrow next" type="button" data-hero-dir="1" aria-label="다음 추천" title="다음 추천"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>`
+    : '';
+  const dots = multi
+    ? `<div class="hero-dots" id="heroDots" role="group" aria-label="추천 슬라이드 위치">${slides.map((s, i) => `<button class="hero-dot ${i === 0 ? 'is-on' : ''}" type="button" data-hero-dot="${i}" aria-label="${i + 1}번째 추천" aria-current="${i === 0 ? 'true' : 'false'}"></button>`).join('')}</div>`
+    : '';
+  return `<section class="hero-carousel" id="heroCarousel" aria-roledescription="carousel" aria-label="오늘의 추천 상품">
+      <div class="hero-stage">
+        <div class="hero-rail" id="heroRail" tabindex="0" aria-label="추천 상품 ${slides.length}선 · 좌우로 넘겨 보세요">
+          ${slides.map((s, i) => heroSlideHtml(s, i, slides.length)).join('')}
+        </div>
+        ${arrows}
+      </div>
+      ${dots}
+    </section>`;
+}
+
+function wireHeroCarousel(root) {
+  const rail = $('#heroRail', root);
+  if (!rail) return;
+  const slides = $$('.hero-slide', rail);
+  const dots = $$('[data-hero-dot]', root);
+  const prev = $('.hero-arrow[data-hero-dir="-1"]', root);
+  const next = $('.hero-arrow[data-hero-dir="1"]', root);
+  if (slides.length < 2) return;
+  const step = () => (slides[1].offsetLeft - slides[0].offsetLeft) || rail.clientWidth || 1;
+  const current = () => Math.max(0, Math.min(slides.length - 1, Math.round(rail.scrollLeft / step())));
+  const sync = () => {
+    const i = current();
+    dots.forEach((d, k) => {
+      const on = k === i;
+      d.classList.toggle('is-on', on);
+      d.setAttribute('aria-current', on ? 'true' : 'false');
+    });
+    if (prev) prev.disabled = i <= 0;
+    if (next) next.disabled = i >= slides.length - 1;
+  };
+  const go = (i) => {
+    const n = Math.max(0, Math.min(slides.length - 1, i));
+    rail.scrollTo({ left: n * step(), behavior: 'smooth' });
+  };
+  let raf = 0;
+  rail.addEventListener('scroll', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(sync); }, { passive: true });
+  dots.forEach((d) => d.addEventListener('click', () => go(Number(d.dataset.heroDot))));
+  if (prev) prev.addEventListener('click', () => go(current() - 1));
+  if (next) next.addEventListener('click', () => go(current() + 1));
+  rail.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight') { e.preventDefault(); go(current() + 1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); go(current() - 1); }
+  });
+  sync();
+}
+
+/* ───────────── 3:4 사진 카드 (그리드) ───────────── */
+
+function cardHtml(p, n, eager = false) {
+  const on = state.saved.includes(p.id);
+  const disc = discHtml(p, 'card-disc');
+  const srcAttr = eager ? `src="${esc(p.image)}"` : `data-src="${esc(p.image)}"`;
+  const loading = eager ? 'eager' : 'lazy';
+  return `<article class="card" data-id="${esc(p.id)}">
+    <a class="card-link" href="${esc(p.url)}" target="_blank" rel="noopener nofollow" data-open="${esc(p.id)}" aria-label="${esc(p.name)} ${(p.crossCount || 1) >= 2 ? '몰별 가격 비교 보기' : '원문 열기'}">
+      <span class="thumb card-media"><img ${srcAttr} alt="" loading="${loading}" decoding="async" referrerpolicy="no-referrer"><span class="thumb-fb" aria-hidden="true">오쇼</span><span class="rank-chip ${n <= 3 ? 'top' : ''}">${n}</span>${disc}</span>
+      <span class="card-body">
+        <span class="card-mall">${esc(p.siteName)}</span>
+        <span class="card-name">${esc(p.name)}</span>
+        <span class="card-prices"><span class="price">${won(p.price)}</span>${p.originalPrice > p.price ? `<s class="orig">${won(p.originalPrice)}</s>` : ''}</span>
+      </span>
+    </a>
+    <button class="card-save ${on ? 'is-on' : ''}" type="button" data-save="${esc(p.id)}" aria-label="${on ? '저장 취소' : '저장'}" aria-pressed="${on}" title="${on ? '저장 취소' : '저장'}">${ICO_BOOKMARK(on)}</button>
+  </article>`;
+}
+
+const cardPool = new Map(); // id → article.card (정렬·필터를 바꿔도 같은 카드 노드를 재사용 → 이미지 재요청 0)
+
+function syncItemChrome(el, p, n) {
+  const rank = el.querySelector('.rank-chip');
+  if (rank) { rank.textContent = String(n); rank.classList.toggle('top', n <= 3); }
+  const on = state.saved.includes(p.id);
+  $$('[data-save]', el).forEach((btn) => {
+    btn.classList.toggle('is-on', on);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.setAttribute('aria-label', on ? '저장 취소' : '저장');
+    btn.title = on ? '저장 취소' : '저장';
+    btn.innerHTML = ICO_BOOKMARK(on);
+  });
+}
+
+function cardEl(p, n, eager = false) {
+  let el = cardPool.get(p.id);
+  if (!el) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = cardHtml(p, n, eager).trim();
+    el = tpl.content.firstElementChild;
+    $$('.thumb img', el).forEach(wireThumbImg);
+    cardPool.set(p.id, el);
+  }
+  if (eager) $$('.thumb img', el).forEach(promoteThumbImg);
+  syncItemChrome(el, p, n);
+  return el;
+}
+
+function feedTitle() {
   const cat = activeCategory();
+  const label = cat === 'all' ? '' : (CAT_LABEL[cat] || '');
   let t;
-  if (state.view === 'beauty') t = '<em>뷰티</em> 랭킹';
-  else if (state.malls.length === 1) {
+  if (state.malls.length === 1) {
     const s = feed.sites.find((x) => x.id === state.malls[0]);
-    t = `<em>${esc(s?.name || '')}</em> ${cat === 'all' ? '랭킹' : esc(CAT_LABEL[cat] || '') + ' 랭킹'}`;
+    t = `<em>${esc(s?.name || '')}</em> ${cat === 'all' ? '랭킹' : esc(label) + ' 랭킹'}`;
   } else if (state.malls.length > 1) {
-    t = `${cat === 'all' ? '<em>전체</em> 통합 랭킹' : `<em>${esc(CAT_LABEL[cat] || '')}</em> 랭킹`} <span style="color:var(--mute);font-weight:600">· ${state.malls.length}곳</span>`;
+    t = `${cat === 'all' ? '<em>전체</em> 통합 랭킹' : `<em>${esc(label)}</em> 랭킹`} <span style="color:var(--mute);font-weight:600">· ${state.malls.length}곳</span>`;
   } else {
-    t = cat === 'all' ? '<em>전체</em> 통합 랭킹' : `<em>${esc(CAT_LABEL[cat] || '')}</em> 랭킹`;
+    t = cat === 'all' ? '<em>전체</em> 통합 랭킹' : `<em>${esc(label)}</em> 랭킹`;
   }
   if (state.hot) t += ' <span style="color:var(--hot)">· ⚡ 지금 화제</span>';
   if (state.cross) t += ' <span style="color:var(--hot)">· N곳 인기</span>';
@@ -283,91 +600,30 @@ function emptyHtml() {
 
 /* ───────────── 렌더: 랭킹 피드 ───────────── */
 
-const cardPool = new Map(); // id → article.item (정렬·필터를 바꿔도 같은 카드 노드를 재사용 → 이미지 재요청 0)
-
-// 썸네일은 화면 근처(±600px)에 들어올 때 미리 불러온다 — 첫 화면 20개는 eager, 나머지는 선로드로 회색 빈 박스 최소화
-const thumbObserver = ('IntersectionObserver' in window) ? new IntersectionObserver((entries) => {
-  for (const entry of entries) {
-    if (!entry.isIntersecting) continue;
-    const img = entry.target;
-    thumbObserver.unobserve(img);
-    if (img.dataset.src) { img.src = img.dataset.src; delete img.dataset.src; }
-  }
-}, { rootMargin: '600px 0px' }) : null;
-
-function wireThumbImg(img) {
-  const mark = () => img.parentElement && img.parentElement.classList.add('is-broken');
-  img.addEventListener('error', mark, { once: true });
-  if (img.dataset.src) {
-    if (thumbObserver) thumbObserver.observe(img); else { img.src = img.dataset.src; delete img.dataset.src; }
-  }
-}
-
-// 이미 만들어 둔 카드가 정렬 전환으로 화면 상단에 올라오면 lazy 교차를 기다리지 않고 바로 src를 채운다
-function promoteThumbImg(img) {
-  if (img.dataset.src) {
-    if (thumbObserver) thumbObserver.unobserve(img);
-    img.src = img.dataset.src;
-    delete img.dataset.src;
-  }
-  img.loading = 'eager';
-}
-
-function syncItemChrome(el, p, n) {
-  const rank = el.querySelector('.rank');
-  if (rank) { rank.textContent = String(n); rank.classList.toggle('top', n <= 3); }
-  const on = state.saved.includes(p.id);
-  $$('[data-save]', el).forEach((btn) => {
-    btn.classList.toggle('is-on', on);
-    btn.setAttribute('aria-pressed', String(on));
-    btn.setAttribute('aria-label', on ? '저장 취소' : '저장');
-    btn.title = on ? '저장 취소' : '저장';
-    btn.innerHTML = ICO_BOOKMARK(on);
-  });
-}
-
-function itemEl(p, n, eager = false) {
-  let el = cardPool.get(p.id);
-  if (!el) {
-    const tpl = document.createElement('template');
-    tpl.innerHTML = itemHtml(p, n, eager).trim();
-    el = tpl.content.firstElementChild;
-    $$('.thumb img', el).forEach(wireThumbImg);
-    cardPool.set(p.id, el);
-  }
-  if (eager) $$('.thumb img', el).forEach(promoteThumbImg);
-  syncItemChrome(el, p, n);
-  return el;
-}
-
 function renderFeed() {
   const feedEl = $('#feed');
   const list = currentList();
-  const cat = activeCategory();
-  const head = `<div class="feed-head"><h2 class="feed-title">${feedTitle(list)}</h2><span class="feed-sub">${list.length.toLocaleString()}개</span></div>`;
+  const head = `<div class="feed-head"><h2 class="feed-title">${feedTitle()}</h2><span class="feed-sub">${list.length.toLocaleString()}개</span></div>`;
   if (!list.length) {
     feedEl.innerHTML = head + emptyHtml();
     return;
   }
   const shown = list.slice(0, state.limit);
-  let html = head + heroHtml(shown[0], cat);
-  if (shown.length > 1) html += '<div class="list" id="list"></div>';
+  const slides = heroSlides(list);
+  let html = head;
+  if (slides.length) html += heroCarouselHtml(slides);
+  html += '<div class="list" id="list"></div>';
   if (list.length > shown.length) {
     html += `<button class="more-btn" type="button" data-more>더 보기 <span>· ${(list.length - shown.length).toLocaleString()}개 남음</span></button>`;
   }
   feedEl.innerHTML = html;
-  $$('.hero img[data-src]', feedEl).forEach(wireThumbImg);
-  if (shown.length > 1) {
-    const listEl = $('#list', feedEl);
-    const frag = document.createDocumentFragment();
-    // 첫 화면 24개(히어로 1 + 그리드 23)는 loading="eager"로 즉시 로드
-    for (let i = 1; i < shown.length; i++) frag.appendChild(itemEl(shown[i], i + 1, i < EAGER_COUNT));
-    listEl.appendChild(frag);
-  }
-}
-
-function wireThumbs(root) {
-  $$('.thumb img', root).forEach(wireThumbImg);
+  $$('.hero-rail .thumb img', feedEl).forEach(wireThumbImg);
+  const listEl = $('#list', feedEl);
+  const frag = document.createDocumentFragment();
+  // 첫 화면 그리드 24개는 loading="eager"로 즉시 로드
+  for (let i = 0; i < shown.length; i++) frag.appendChild(cardEl(shown[i], i + 1, i < EAGER_COUNT));
+  listEl.appendChild(frag);
+  wireHeroCarousel(feedEl);
 }
 
 /* ───────────── 렌더: 저장함 ───────────── */
@@ -377,7 +633,7 @@ function renderSaved() {
   const ids = state.savedView === 'saved' ? state.saved : state.recent;
   const list = ids.map((id) => productIndex.get(id)).filter(Boolean);
   const isSavedTab = state.savedView === 'saved';
-  let html = `<div class="panel">
+  let html = `<div class="panel saved-panel">
     <h2 class="panel-h">저장함</h2>
     <div class="saved-head">
       <div class="seg" id="savedSeg" role="group" aria-label="저장함 구분">
@@ -389,13 +645,18 @@ function renderSaved() {
     </div>
     <p class="feed-sub" style="padding:0 2px 8px">${list.length.toLocaleString()}개 · ${isSavedTab ? '마음에 든 상품을 모아 두세요' : '최근에 열어 본 상품 최대 50개'}</p>`;
   if (!list.length) {
-    html += `<div class="empty"><span class="empty-ico" aria-hidden="true">${isSavedTab ? '🔖' : '🕘'}</span><strong>${isSavedTab ? '저장한 상품이 없어요' : '최근 본 상품이 없어요'}</strong>${isSavedTab ? '상품 오른쪽 북마크를 누르면 여기에 모여요.' : '상품을 열어 보면 여기에 기록돼요.'}</div>`;
+    html += `<div class="empty"><span class="empty-ico" aria-hidden="true">${isSavedTab ? '🔖' : '🕘'}</span><strong>${isSavedTab ? '저장한 상품이 없어요' : '최근 본 상품이 없어요'}</strong>${isSavedTab ? '상품 사진 오른쪽 위 북마크를 누르면 여기에 모여요.' : '상품을 열어 보면 여기에 기록돼요.'}</div>`;
   } else {
-    html += `<div class="list">${list.map((p, i) => itemHtml(p, i + 1)).join('')}</div>`;
+    html += '<div class="list" id="savedList"></div>';
   }
   html += '</div>';
   feedEl.innerHTML = html;
-  wireThumbs(feedEl);
+  if (list.length) {
+    const listEl = $('#savedList', feedEl);
+    const frag = document.createDocumentFragment();
+    list.forEach((p, i) => frag.appendChild(cardEl(p, i + 1, i < 12)));
+    listEl.appendChild(frag);
+  }
 }
 
 /* ───────────── 렌더: 설정 ───────────── */
@@ -453,7 +714,7 @@ function renderSettings() {
       </div>
     </section>
 
-    <p class="foot-note">오늘의쇼핑 v${esc(s.version)} · ${esc(kstHM(s.generatedAtMs))} 갱신 (${esc(relTime(s.generatedAtMs))}) · 저장함과 최근 본 상품은 이 기기에만 저장돼요.</p>
+    <p class="foot-note">오늘의쇼핑 v${APP_VERSION} · ${esc(kstHM(s.generatedAtMs))} 갱신 (${esc(relTime(s.generatedAtMs))}) · 저장함과 최근 본 상품은 이 기기에만 저장돼요.</p>
   </div>`;
 }
 
@@ -479,9 +740,9 @@ function updateHeaderStats() {
   if (!feed) return;
   const t = feed.totals || {};
   const stale = Date.now() - feed.generatedAtMs > 90 * 60 * 1000;
-  const wide = window.matchMedia('(min-width: 900px)').matches;
+  const wide = window.matchMedia('(min-width: 680px)').matches;
   const total = Number(t.products || 0).toLocaleString();
-  // 모바일은 한 줄에 꼭 맞게 짧게 (예: "999건 · 14곳 · 08:32"), 데스크톱은 자세히
+  // 모바일은 한 줄에 꼭 맞게 짧게 (예: "972건 · 14곳 · 23:06"), 넓은 화면은 자세히
   const parts = wide
     ? [`${total}개 상품`, `${t.sitesOk ?? 0}곳`, `${kstHM(feed.generatedAtMs)} 갱신`, '약 1시간마다']
     : [`${total}건`, `${t.sitesOk ?? 0}곳`, kstHM(feed.generatedAtMs)];
@@ -531,37 +792,115 @@ function syncChips() {
   });
 }
 
+// 상단 가로 칩 = '전체' + 선택된 대분류의 중분류 빠른 바로가기
 function renderChips() {
-  const cats = (feed.categories || []).filter((c) => c.id !== 'all');
-  $('#catChips').innerHTML = cats.map((c) => `<button class="chip" type="button" data-cat="${esc(c.id)}" aria-pressed="false" title="${esc(c.label)} ${Number(c.count).toLocaleString()}개">${esc(c.label)}</button>`).join('');
+  const cats = majorCats(state.major);
+  $('#catChips').innerHTML = cats.map((c) => `<button class="chip" type="button" data-cat="${esc(c)}" aria-pressed="false" title="${esc(CAT_LABEL[c] || c)} ${Number(catCounts[c] || 0).toLocaleString()}개">${esc(CAT_LABEL[c] || c)}</button>`).join('');
   syncChips();
+}
+
+/* ───────────── 2단 카테고리 시트 ───────────── */
+
+function catMajorBtnHtml(m) {
+  const on = m.id === catSheetMajor;
+  const count = majorCount(m.id);
+  return `<button class="cat-major-btn ${on ? 'is-on' : ''}" type="button" data-major="${m.id}" role="tab" aria-selected="${on}">
+      <span class="cat-major-label">${esc(m.label)}</span>
+      <span class="cat-major-count">${Number(count).toLocaleString()}</span>
+    </button>`;
+}
+
+function catMinorBtnHtml(c) {
+  const on = state.category === c;
+  return `<button class="cat-minor-btn ${on ? 'is-on' : ''}" type="button" data-cat="${esc(c)}" aria-pressed="${on}">
+      <span class="cat-minor-label">${esc(CAT_LABEL[c] || c)}</span>
+      <span class="cat-minor-count">${Number(catCounts[c] || 0).toLocaleString()}개</span>
+      <span class="cat-minor-check">${ICO_CHECK}</span>
+    </button>`;
+}
+
+function renderCatSheet() {
+  if (!feed) return;
+  $('#catMajor').innerHTML = MAJORS.map(catMajorBtnHtml).join('');
+  let minor;
+  if (catSheetMajor === 'all') {
+    // 전체 — 대분류별 묶음으로 모든 중분류를 펼쳐 보여 준다
+    minor = MAJORS.filter((m) => m.id !== 'all').map((m) => {
+      const cats = majorCats(m.id);
+      if (!cats.length) return '';
+      return `<div class="cat-group-cap">${esc(m.label)}</div>${cats.map(catMinorBtnHtml).join('')}`;
+    }).join('');
+  } else {
+    minor = majorCats(catSheetMajor).map(catMinorBtnHtml).join('');
+  }
+  $('#catMinor').innerHTML = minor;
+  $('#catResetBtn').hidden = state.category === 'all';
+}
+
+function openCatSheet() {
+  if (!feed) return;
+  catSheetMajor = state.category === 'all' ? 'all' : (MAJOR_OF[state.category] || 'all');
+  renderCatSheet();
+  $('#catSheet').hidden = false;
+  document.body.classList.add('sheet-open');
+  syncViewChrome();
+  $('#catSheetClose').focus();
+}
+function closeCatSheet() {
+  if ($('#catSheet').hidden) return;
+  $('#catSheet').hidden = true;
+  document.body.classList.remove('sheet-open');
+  syncViewChrome();
+}
+
+// 카테고리 선택 → 랭킹 탭으로 이동해 그 중분류만 보여 준다
+function applyCategory(cat) {
+  state.category = cat || 'all';
+  state.major = state.category === 'all' ? 'all' : (MAJOR_OF[state.category] || 'all');
+  state.limit = PAGE;
+  const moved = state.view !== 'rank';
+  if (moved) {
+    state.malls = []; state.hot = false; state.cross = false;
+    lsSet(LS.malls, state.malls);
+    state.view = 'rank';
+  }
+  renderChips();
+  syncViewChrome();
+  render();
+  window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
 /* ───────────── 뷰 전환 ───────────── */
 
-const VIEW_INDEX = { rank: 0, beauty: 1, saved: 2, settings: 3 };
+const TAB_INDEX = { rank: 0, category: 1, saved: 2, settings: 3 };
+
+function syncViewChrome() {
+  const sheetOpen = !$('#catSheet').hidden;
+  const activeTab = sheetOpen ? 'category' : state.view;
+  $$('#tabbar .tab').forEach((t) => {
+    const on = t.dataset.tab === activeTab;
+    t.classList.toggle('is-active', on);
+    if (on) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
+  });
+  const idx = TAB_INDEX[activeTab] ?? 0;
+  $('#dockPill').style.transform = `translateX(${idx * 100}%)`;
+
+  $('#chipsWrap').hidden = state.view !== 'rank';
+  $('#sortBar').hidden = state.view !== 'rank';
+  $('#guideLine').hidden = state.view !== 'rank';
+}
 
 function setView(view) {
   const changed = state.view !== view;
   state.view = view;
   // 다른 탭으로 옮기면 이전 탭의 필터(품목·쇼핑몰·화제·N곳)가 남아 있지 않게 초기화하고 알린다
   if (changed && (state.category !== 'all' || state.malls.length || state.hot || state.cross)) {
-    state.category = 'all'; state.malls = []; state.hot = false; state.cross = false;
+    state.category = 'all'; state.major = 'all'; state.malls = []; state.hot = false; state.cross = false;
     lsSet(LS.malls, state.malls);
+    renderChips();
     toast('탭을 옮겨 필터를 초기화했어요');
   }
-  $$('#tabbar .tab').forEach((t) => {
-    const on = t.dataset.tab === view;
-    t.classList.toggle('is-active', on);
-    if (on) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
-  });
-  const idx = VIEW_INDEX[view] ?? 0;
-  const pill = $('#dockPill');
-  pill.style.transform = `translateX(${idx * 100}%)`;
-
-  $('#chipsWrap').hidden = view !== 'rank';
-  $('#sortBar').hidden = !(view === 'rank' || view === 'beauty');
-  $('#guideLine').hidden = !(view === 'rank' || view === 'beauty');
+  syncViewChrome();
   state.limit = PAGE;
   window.scrollTo({ top: 0, behavior: 'auto' });
   render();
@@ -569,7 +908,7 @@ function setView(view) {
 
 function render() {
   if (!feed) return;
-  if (state.view === 'rank' || state.view === 'beauty') renderFeed();
+  if (state.view === 'rank') renderFeed();
   else if (state.view === 'saved') renderSaved();
   else renderSettings();
   syncChips();
@@ -671,6 +1010,67 @@ function closeMallSheet() {
   document.body.classList.remove('sheet-open');
 }
 
+/* ───────────── 몰별 가격 비교 시트 ───────────── */
+
+const ICO_EXT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 16L16 8"/><path d="M9 8h7v7"/></svg>`;
+
+function cmpRowHtml(o, i, clickedSite) {
+  const best = i === 0;
+  const cur = o.site === clickedSite;
+  const disc = (o.discountRate > 0 && o.originalPrice > o.price) ? `<span class="cmp-disc">${Math.round(o.discountRate)}%</span>` : '';
+  return `<a class="cmp-row ${best ? 'is-best' : ''} ${cur ? 'is-current' : ''}" role="listitem" href="${esc(o.url)}" target="_blank" rel="noopener nofollow" data-open="${esc(o.id)}" aria-label="${esc(o.siteName)} ${esc(o.name)} ${won(o.price)} 바로가기">
+      <span class="cmp-rank" aria-hidden="true">${i + 1}</span>
+      <span class="cmp-row-main">
+        <span class="cmp-row-top">
+          <span class="cmp-mall">${esc(o.siteName)}</span>
+          ${best ? '<span class="cmp-best-badge">최저가</span>' : ''}
+          ${cur ? '<span class="cmp-cur-tag">보던 상품</span>' : ''}
+        </span>
+        <span class="cmp-row-name">${esc(o.name)}</span>
+        <span class="cmp-row-prices">
+          <span class="cmp-price">${won(o.price)}</span>
+          ${o.originalPrice > o.price ? `<s class="cmp-orig">${won(o.originalPrice)}</s>` : ''}
+          ${disc}
+        </span>
+      </span>
+      <span class="cmp-go">바로가기${ICO_EXT}</span>
+    </a>`;
+}
+
+function renderCompareSheet(id) {
+  const p = productIndex.get(id);
+  const offers = offersByProduct.get(id) || [];
+  if (!p || !offers.length) return;
+  const mallCount = new Set(offers.map((o) => o.site)).size;
+  const low = offers[0].price;
+  const high = offers[offers.length - 1].price;
+  const diff = high - low;
+  $('#cmpHead').innerHTML = `<span class="thumb cmp-thumb"><img src="${esc(p.image)}" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer"><span class="thumb-fb" aria-hidden="true">오쇼</span></span>
+    <div class="cmp-head-main">
+      <div class="cmp-summary"><span class="cmp-count">${mallCount}곳 최저가</span><span class="cmp-low">${won(low)}</span></div>
+      <div class="cmp-name">${esc(p.name)}</div>
+      <div class="cmp-sub">${diff > 0 ? `최고가 ${won(high)} · 최대 ${won(diff)} 차이` : `${mallCount}곳 같은 가격`}</div>
+    </div>`;
+  $$('#cmpHead .thumb img').forEach(wireThumbImg);
+  $('#cmpList').innerHTML = offers.map((o, i) => cmpRowHtml(o, i, p.site)).join('');
+}
+
+function openCompareSheet(id) {
+  const offers = offersByProduct.get(id);
+  if (!offers || offers.length < 2) return false;
+  renderCompareSheet(id);
+  const bd = $('#cmpSheet');
+  bd.hidden = false;
+  document.body.classList.add('sheet-open');
+  $('#cmpSheetClose').focus();
+  return true;
+}
+function closeCompareSheet() {
+  if ($('#cmpSheet').hidden) return;
+  $('#cmpSheet').hidden = true;
+  document.body.classList.remove('sheet-open');
+}
+
 /* ───────────── 스크롤 ↑/↓ ───────────── */
 
 let fabTimer = 0;
@@ -706,7 +1106,9 @@ function bindEvents() {
   });
   $('#allChip').addEventListener('click', () => {
     state.category = 'all';
+    state.major = 'all';
     state.limit = PAGE;
+    renderChips();
     render();
   });
 
@@ -749,10 +1151,36 @@ function bindEvents() {
     render();
   });
 
+  // 2단 카테고리 시트
+  $('#catSheetClose').addEventListener('click', closeCatSheet);
+  $('#catResetBtn').addEventListener('click', () => { closeCatSheet(); applyCategory('all'); });
+  $('#catMajor').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-major]');
+    if (!btn) return;
+    catSheetMajor = btn.dataset.major;
+    renderCatSheet();
+    const on = $(`#catMajor [data-major="${catSheetMajor}"]`);
+    if (on) on.focus();
+  });
+  $('#catMinor').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-cat]');
+    if (!btn) return;
+    closeCatSheet();
+    applyCategory(btn.dataset.cat);
+  });
+  $('#catSheet').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeCatSheet();
+  });
+
   // 하단 독
   $('#tabbar').addEventListener('click', (e) => {
     const tab = e.target.closest('.tab');
     if (!tab) return;
+    if (tab.dataset.tab === 'category') {
+      if ($('#catSheet').hidden) openCatSheet(); else closeCatSheet();
+      return;
+    }
+    if (!$('#catSheet').hidden) closeCatSheet();
     setView(tab.dataset.tab);
   });
 
@@ -763,7 +1191,7 @@ function bindEvents() {
   $('#refreshBtn').addEventListener('click', async () => {
     const btn = $('#refreshBtn');
     btn.classList.add('is-spinning');
-    try { await loadFeed(true); render(); toast('최신 목록으로 불러왔어요'); }
+    try { await loadFeed(true); renderChips(); render(); toast('최신 목록으로 불러왔어요'); }
     catch { toast('불러오지 못했어요 · 잠시 뒤 다시'); }
     finally { setTimeout(() => btn.classList.remove('is-spinning'), 500); }
   });
@@ -778,8 +1206,9 @@ function bindEvents() {
     if (more) { state.limit += PAGE; renderFeed(); requestAnimationFrame(syncAllSegs); return; }
     const reset = e.target.closest('[data-reset-filters]');
     if (reset) {
-      state.category = 'all'; state.malls = []; state.hot = false; state.cross = false; state.limit = PAGE;
+      state.category = 'all'; state.major = 'all'; state.malls = []; state.hot = false; state.cross = false; state.limit = PAGE;
       lsSet(LS.malls, state.malls);
+      renderChips();
       render();
       return;
     }
@@ -803,7 +1232,26 @@ function bindEvents() {
       return;
     }
     const open = e.target.closest('[data-open]');
-    if (open) recordRecent(open.dataset.open); // 기본 동작(새 탭 원문 열기)은 그대로
+    if (open) {
+      const id = open.dataset.open;
+      const p = productIndex.get(id);
+      // N곳 인기(교차) 상품은 바로 튕기지 않고 몰별 가격 비교 시트를 먼저 연다
+      if (p && (p.crossCount || 1) >= 2 && offersByProduct.has(id)) {
+        e.preventDefault();
+        recordRecent(id);
+        openCompareSheet(id);
+        return;
+      }
+      recordRecent(id); // 단품: 기본 동작(새 탭 원문 열기)은 그대로
+    }
+  });
+
+  // 몰별 가격 비교 시트
+  $('#cmpSheetClose').addEventListener('click', closeCompareSheet);
+  $('#cmpSheet').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) { closeCompareSheet(); return; }
+    const go = e.target.closest('[data-open]');
+    if (go) { recordRecent(go.dataset.open); closeCompareSheet(); } // 바로가기: 새 탭 이동은 기본 동작
   });
 
   // ↑/↓ 유리 버튼
@@ -815,7 +1263,12 @@ function bindEvents() {
 
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', () => { syncAllSegs(); onScroll(); if (feed) updateHeaderStats(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#mallSheet').hidden) closeMallSheet(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!$('#cmpSheet').hidden) closeCompareSheet();
+    else if (!$('#catSheet').hidden) closeCatSheet();
+    else if (!$('#mallSheet').hidden) closeMallSheet();
+  });
 }
 
 /* ───────────── 시작 ───────────── */
