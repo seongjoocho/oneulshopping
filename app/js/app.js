@@ -1,8 +1,9 @@
-// 오늘의쇼핑(오쇼) v1.2 — 프론트엔드 (무의존성 ES 모듈)
+// 오늘의쇼핑(오쇼) v1.2.1 — 프론트엔드 (무의존성 ES 모듈)
 // 데이터: ./data/feed.json (수집기가 60분마다 갱신)
 // v1.2: 히어로 수동 스와이프 캐러셀(3장) · 3:4 사진 카드 그리드 · 2단 카테고리 시트
+// v1.2.1: 히어로 1번 슬라이드 상품은 그리드에서 제외(2위부터) · 1개뿐이면 1위 그대로
 
-const APP_VERSION = '1.2';
+const APP_VERSION = '1.2.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -608,20 +609,26 @@ function renderFeed() {
     feedEl.innerHTML = head + emptyHtml();
     return;
   }
-  const shown = list.slice(0, state.limit);
   const slides = heroSlides(list);
+  const heroShown = slides.length > 0;
+  // 히어로 1번 슬라이드 = 지금 정렬·필터의 1위. 그리드는 2위부터 시작해 1위 중복을 없앤다.
+  // 단, 히어로가 숨겨지거나 상품이 1개뿐이면 빈 화면이 생기지 않게 1위부터 그대로 보여 준다.
+  const skipFirst = heroShown && list.length > 1;
+  const gridList = skipFirst ? list.slice(1) : list;
+  const rankBase = skipFirst ? 2 : 1;
+  const shown = gridList.slice(0, state.limit);
   let html = head;
-  if (slides.length) html += heroCarouselHtml(slides);
+  if (heroShown) html += heroCarouselHtml(slides);
   html += '<div class="list" id="list"></div>';
-  if (list.length > shown.length) {
-    html += `<button class="more-btn" type="button" data-more>더 보기 <span>· ${(list.length - shown.length).toLocaleString()}개 남음</span></button>`;
+  if (gridList.length > shown.length) {
+    html += `<button class="more-btn" type="button" data-more>더 보기 <span>· ${(gridList.length - shown.length).toLocaleString()}개 남음</span></button>`;
   }
   feedEl.innerHTML = html;
   $$('.hero-rail .thumb img', feedEl).forEach(wireThumbImg);
   const listEl = $('#list', feedEl);
   const frag = document.createDocumentFragment();
   // 첫 화면 그리드 24개는 loading="eager"로 즉시 로드
-  for (let i = 0; i < shown.length; i++) frag.appendChild(cardEl(shown[i], i + 1, i < EAGER_COUNT));
+  for (let i = 0; i < shown.length; i++) frag.appendChild(cardEl(shown[i], rankBase + i, i < EAGER_COUNT));
   listEl.appendChild(frag);
   wireHeroCarousel(feedEl);
 }

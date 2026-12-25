@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""오늘의쇼핑 v1.2 검증 + 스크린샷.
+"""오늘의쇼핑 v1.2.1 검증 + 스크린샷.
 
 - 히어로 캐러셀 3장(종합 1위 · 최고 할인 특가 · N곳 동시 인기/2위) · 수동 스와이프 · 점 3개 · 화살표
+- v1.2.1: 히어로 1번 슬라이드 상품은 그리드에서 빠지고 그리드는 2위부터 (1개 결과면 1위 그대로)
 - 3:4 사진 카드 그리드 (390 2열 · 768 3열 · 1280 4열) · 스켈레톤/contain 자동
 - 하단 독 랭킹·카테고리·저장함·설정 + 2단 카테고리 시트 + 상단 가로 칩
 - 기존 정렬·필터·저장함·공유·설정 회귀
 
 실행: LD_LIBRARY_PATH=... python3 tools/capture_v12.py
-출력: downloads/oneulshopping_v12_light_390.png · _dark_390.png · _tablet_768.png · _category_390.png · _desktop_1280.png
+출력: downloads/oneulshopping_v121_light_390.png · _dark_390.png · _tablet_768.png · _category_390.png · _desktop_1280.png
 """
 import functools
 import http.server
@@ -159,6 +160,9 @@ def main():
             })),
             dots: document.querySelectorAll('.hero-dot').length,
             dotsOn: [...document.querySelectorAll('.hero-dot')].findIndex(d => d.classList.contains('is-on')),
+            heroTopOpen: slides[0]?.querySelector('.hero-link')?.dataset.open,
+            gridHasTop: [...document.querySelectorAll('.card')].some(c => c.dataset.id === (slides[0]?.querySelector('.hero-link')?.dataset.open)),
+            firstRanks: [...document.querySelectorAll('.rank-chip')].slice(0, 4).map(x => x.textContent),
             arrowDisplay: getComputedStyle(document.querySelector('.hero-arrow')).display,
             mediaRatio: +(media.getBoundingClientRect().width / media.getBoundingClientRect().height).toFixed(3),
             mediaBg: cs.backgroundColor,
@@ -172,6 +176,7 @@ def main():
             containPad: document.querySelector('.card-media.is-contain img') ? getComputedStyle(document.querySelector('.card-media.is-contain img')).paddingTop : null,
             loadingSkel: document.querySelectorAll('.card-media.is-loading').length,
             firstCard: {
+              id: firstCard.dataset.id,
               rank: firstCard.querySelector('.rank-chip')?.textContent,
               rankTop: firstCard.querySelector('.rank-chip')?.classList.contains('top'),
               mall: firstCard.querySelector('.card-mall')?.textContent,
@@ -207,10 +212,14 @@ def main():
         s1 = info["slides"][0]
         check("390: 슬라이드 1 배지 '전체 1위' · kicker", s1["badge"] == "전체 1위" and "잘나가는" in (s1["kicker"] or ""), f"{s1['badge']} / {s1['kicker']}")
         # 기대값: 종합 1위 / 실제 할인율 1위 단품
-        exp_top = sorted(PRODUCTS, key=lambda x: (-x["score"], -x["pct"], -x["disc"], x["id"]))[0]
+        ord_score = sorted(PRODUCTS, key=lambda x: (-x["score"], -x["pct"], -x["disc"], x["id"]))
+        exp_top = ord_score[0]
+        exp_top2 = ord_score[1]
         deals = [x for x in PRODUCTS if not x["bundle"] and x["orig"] > x["price"] and x["disc"] > 0 and x["id"] != exp_top["id"]]
         exp_deal = sorted(deals, key=lambda x: (-x["disc"], -x["score"], x["id"]))[0]
         check("390: 슬라이드 1 = 데이터상 종합 1위 상품", s1["open"] == exp_top["id"], f"{s1['name'][:28]} / {s1['badge']}")
+        check("390: 그리드 첫 카드 = 종합 2위 · 순위칩 '2' · 2·3·4 연속", info["firstCard"]["id"] == exp_top2["id"] and info["firstCard"]["rank"] == "2" and info["firstRanks"][:3] == ["2", "3", "4"] and info["heroTopOpen"] == exp_top["id"], f"{info['firstCard']['name'][:26]} / ranks {info['firstRanks']}")
+        check("390: 히어로 1위 상품은 그리드에 중복 없음", info["gridHasTop"] is False, str(info["gridHasTop"]))
         s2 = info["slides"][1]
         check("390: 슬라이드 2 배지 '오늘 최고 할인' + 정가 대비 차액 + 할인율", s2["badge"] == "오늘 최고 할인" and (s2["diff"] or "").startswith("정가 대비 -") and (s2["disc"] or "").endswith("%"), f"{s2['badge']} / {s2['disc']} / {s2['diff']}")
         check("390: 슬라이드 2 = 실제 정가 대비 할인율 1위 단품(기획전 제외)", s2["open"] == exp_deal["id"] and s2["disc"] == f"{exp_deal['disc']}%", f"{s2['name'][:28]} / {exp_deal['id']}")
@@ -233,7 +242,7 @@ def main():
         check("390: 이미지 로딩 후 is-loaded 적용 · 스켈레톤 해제", info["loaded"] >= 20, f"loaded {info['loaded']} loading {info['loadingSkel']}")
         fc = info["firstCard"]
         check("390: 카드 정보 = 몰·상품명·현재가·정가취소선", bool(fc["mall"]) and bool(fc["name"]) and fc["price"].endswith("원") and fc["orig"] is not None, f"{fc['mall']} / {fc['price']} / {fc['orig']}")
-        check("390: 카드 순위 칩(1위 top) · 우상단 저장 · 할인 배지 최대 1개", fc["rank"] == "1" and fc["rankTop"] and fc["save"] and fc["discCount"] <= 1, json.dumps(fc["savePos"]))
+        check("390: 카드 순위 칩(2위 top) · 우상단 저장 · 할인 배지 최대 1개", fc["rank"] == "2" and fc["rankTop"] and fc["save"] and fc["discCount"] <= 1, json.dumps(fc["savePos"]))
         check("390: 할인 배지가 썸네일 좌하단 안(8px)에 위치", fc["discInMedia"] is not None and fc["discInMedia"]["inside"] and fc["discInMedia"]["bottomGap"] in (8, 9) and fc["discInMedia"]["leftGap"] in (8, 9), json.dumps(fc["discInMedia"]))
         check("390: 카드에서 교차/기획전/점수/브랜드 배지 제거", not fc["hasCross"] and not fc["hasBundle"] and not fc["hasScore"] and not fc["hasBrand"], "")
         check("390: 상품명 2줄 말줄임", fc["nameClamp"] == "2" and fc["nameLines"] <= 2, f"clamp {fc['nameClamp']} lines {fc['nameLines']}")
@@ -249,7 +258,7 @@ def main():
 
         page.evaluate("window.scrollTo(0, 0)")
         page.wait_for_timeout(150)
-        page.screenshot(path=os.path.join(OUT_DIR, "oneulshopping_v12_light_390.png"))
+        page.screenshot(path=os.path.join(OUT_DIR, "oneulshopping_v121_light_390.png"))
 
         # 캐러셀 수동 조작 — 점 클릭 → 2번째, 화살표(숨김 상태여도 click()로) 
         page.evaluate("() => document.querySelector('[data-hero-dot=\"1\"]').click()")
@@ -399,17 +408,21 @@ def main():
         print("\n[3] 정렬 · 필터 회귀 (390 라이트)")
         page.click('#sortSeg .seg-btn[data-sort="discount"]')
         page.wait_for_timeout(450)
-        ds = page.evaluate("""() => ({ guide: document.querySelector('#guideLine').textContent, badge: document.querySelector('.hero-slide .hero-badge')?.textContent, kicker: document.querySelector('.hero-slide .hero-kicker')?.textContent, diff: document.querySelector('.hero-slide .diff-chip')?.textContent, name: document.querySelector('.hero-slide .hero-name')?.textContent, bundle: !!document.querySelector('.hero-slide .bundle-tag'), first: document.querySelector('.card')?.dataset.id, firstBundle: false })""")
-        exp_disc = sorted(PRODUCTS, key=lambda x: (1 if x["bundle"] else 0, -x["disc"], -x["score"], x["id"]))[0]
+        ds = page.evaluate("""() => ({ guide: document.querySelector('#guideLine').textContent, badge: document.querySelector('.hero-slide .hero-badge')?.textContent, kicker: document.querySelector('.hero-slide .hero-kicker')?.textContent, diff: document.querySelector('.hero-slide .diff-chip')?.textContent, name: document.querySelector('.hero-slide .hero-name')?.textContent, bundle: !!document.querySelector('.hero-slide .bundle-tag'), slideOpen: document.querySelector('.hero-slide .hero-link')?.dataset.open, first: document.querySelector('.card')?.dataset.id, firstRank: document.querySelector('.card .rank-chip')?.textContent })""")
+        disc_sorted = sorted(PRODUCTS, key=lambda x: (1 if x["bundle"] else 0, -x["disc"], -x["score"], x["id"]))
+        exp_disc, exp_disc2 = disc_sorted[0], disc_sorted[1]
         check("할인순: 가이드 문구 전환", ds["guide"] == "정가 대비 할인율 높은 순 (기획전 제외 우선)", ds["guide"])
         check("할인순: 히어로 1번 배지 '할인 1위' · 정가 대비 차액", ds["badge"] == "할인 1위" and (ds["diff"] or "").startswith("정가 대비 -") and not ds["bundle"], f"{ds['badge']} / {ds['diff']}")
-        check("할인순: 1위가 묶음 상품이 아님", ds["first"] == exp_disc["id"] and not exp_disc["bundle"], f"{ds['name'][:30]}")
+        check("할인순: 1위가 묶음 상품이 아님 · 히어로 1번 = 할인 1위", ds["slideOpen"] == exp_disc["id"] and not exp_disc["bundle"], f"{ds['name'][:30]}")
+        check("할인순: 그리드 첫 카드 = 할인 2위 · 순위칩 '2'", ds["first"] == exp_disc2["id"] and ds["firstRank"] == "2", f"{ds['first']} / rank {ds['firstRank']}")
 
         page.click('#sortSeg .seg-btn[data-sort="popular"]')
         page.wait_for_timeout(400)
-        ps = page.evaluate("() => ({ guide: document.querySelector('#guideLine').textContent, badge: document.querySelector('.hero-slide .hero-badge')?.textContent, kicker: document.querySelector('.hero-slide .hero-kicker')?.textContent, first: document.querySelector('.card')?.dataset.id })")
-        exp_pop = sorted(PRODUCTS, key=lambda x: (-x["pct"], -x["score"], x["id"]))[0]
-        check("인기순: 가이드 · 배지 '인기 1위' · 1위 상품", ps["guide"] == "14곳 쇼핑몰 실시간 인기 순위 기준" and ps["badge"] == "인기 1위" and ps["first"] == exp_pop["id"], f"{ps['badge']} / {ps['unique'] if 'unique' in ps else ps['first']}")
+        ps = page.evaluate("() => ({ guide: document.querySelector('#guideLine').textContent, badge: document.querySelector('.hero-slide .hero-badge')?.textContent, kicker: document.querySelector('.hero-slide .hero-kicker')?.textContent, slideOpen: document.querySelector('.hero-slide .hero-link')?.dataset.open, first: document.querySelector('.card')?.dataset.id, firstRank: document.querySelector('.card .rank-chip')?.textContent })")
+        pop_sorted = sorted(PRODUCTS, key=lambda x: (-x["pct"], -x["score"], x["id"]))
+        exp_pop, exp_pop2 = pop_sorted[0], pop_sorted[1]
+        check("인기순: 가이드 · 배지 '인기 1위' · 히어로 1번 = 인기 1위", ps["guide"] == "14곳 쇼핑몰 실시간 인기 순위 기준" and ps["badge"] == "인기 1위" and ps["slideOpen"] == exp_pop["id"], f"{ps['badge']} / {ps['slideOpen']}")
+        check("인기순: 그리드 첫 카드 = 인기 2위 · 순위칩 '2'", ps["first"] == exp_pop2["id"] and ps["firstRank"] == "2", f"{ps['first']} / rank {ps['firstRank']}")
 
         page.click('#sortSeg .seg-btn[data-sort="score"]')
         page.wait_for_timeout(400)
@@ -495,7 +508,8 @@ def main():
         check("비교 시트: 1위 행 최저가 강조 배지 · 1번 순위", cmpo["rows"][0]["best"] and cmpo["rows"][0]["bestBadge"] == "최저가" and cmpo["rows"][0]["rank"] == "1" and all(not r["best"] and r["bestBadge"] is None for r in cmpo["rows"][1:]), json.dumps(cmpo["rows"][0], ensure_ascii=False)[:120])
         check("비교 시트: 각 행 몰 이름 · 가격 · 오른쪽 '바로가기' · 새 탭 링크", all(r["mall"] and r["price"].endswith("원") and r["go"] == "바로가기" and r["href"].startswith("http") and r["target"] == "_blank" and "noopener" in (r["rel"] or "") for r in cmpo["rows"]), str([(r["mall"], r["price"]) for r in cmpo["rows"]][:3]))
         check("비교 시트: 행 가격·링크가 실제 상품 데이터와 일치", all(BY_ID[r["open"]]["price"] == int(r["price"].replace("원", "").replace(",", "")) and r["mall"] == next((s["name"] for s in SITES if s["id"] == BY_ID[r["open"]]["site"]), None) for r in cmpo["rows"]), "")
-        check("비교 시트: 내가 누른 상품 행에 '보던 상품' 표시", any(r["cur"] == "보던 상품" and r["open"] == first_cross for r in cmpo["rows"]), str([r["cur"] for r in cmpo["rows"]]))
+        fc_site_name = next((s["name"] for s in SITES if s["id"] == fc_p["site"]), None)
+        check("비교 시트: 내가 누른 상품의 몰 행에 '보던 상품' 표시", any(r["cur"] == "보던 상품" and r["mall"] == fc_site_name for r in cmpo["rows"]), f"{fc_site_name} / {[r['cur'] for r in cmpo['rows']]}")
         check("비교 시트: 최저가·최고가 차이 요약", "최고가" in (cmpo["sub"] or "") and "차이" in (cmpo["sub"] or ""), cmpo["sub"])
         rec = page.evaluate("() => JSON.parse(localStorage.getItem('osho.recent.v1') || '[]')")
         check("교차 상품 클릭도 최근 본 상품에 기록", rec and rec[0] == first_cross, str(rec[:2]))
@@ -566,6 +580,49 @@ def main():
         mr = page.evaluate("() => document.querySelector('.feed-sub').textContent")
         check("쇼핑몰 필터 초기화 → 전체 복귀", mr == f"{TOTAL}개", mr)
 
+        # 필터 결과가 1개뿐일 때: 히어로 1위를 그리드에서 빼면 빈 화면이 되므로 1위 그대로 표시
+        print("\n[3-1] 필터 결과 1개일 때 1위 그대로 표시 · 390 라이트")
+        combo_map = {}
+        for prod in PRODUCTS:
+            combo_map.setdefault((prod["site"], prod["cat"]), []).append(prod)
+        single_key, single_items = next(((k, v) for k, v in combo_map.items() if len(v) == 1), (None, None))
+        if single_key:
+            site_id, cat_id = single_key
+            only_p = single_items[0]
+            page.click('#mallSheetBtn')
+            page.wait_for_selector('#mallSheet:not([hidden])')
+            page.wait_for_timeout(250)
+            page.click(f'#mallGrid .mall-btn[data-mall="{site_id}"]')
+            page.wait_for_timeout(200)
+            page.click('#mallApplyBtn')
+            page.wait_for_timeout(300)
+            page.click(f'#catChips .chip[data-cat="{cat_id}"]')
+            page.wait_for_timeout(450)
+            one = page.evaluate("""() => ({
+              sub: document.querySelector('.feed-sub').textContent,
+              slides: document.querySelectorAll('.hero-slide').length,
+              slideOpen: document.querySelector('.hero-slide .hero-link')?.dataset.open,
+              badge: document.querySelector('.hero-slide .hero-badge')?.textContent,
+              cards: document.querySelectorAll('.card').length,
+              cardId: document.querySelector('.card')?.dataset.id,
+              rank: document.querySelector('.card .rank-chip')?.textContent,
+              more: !!document.querySelector('[data-more]'),
+              empty: !!document.querySelector('.empty'),
+            })""")
+            check("1개 결과: 히어로 1장 + 그리드에도 1위 카드 1장(빈 화면 없음)", one["sub"] == "1개" and one["slides"] == 1 and one["cards"] == 1 and one["cardId"] == only_p["id"] and one["rank"] == "1" and one["slideOpen"] == only_p["id"] and not one["more"] and not one["empty"], json.dumps(one, ensure_ascii=False))
+            check("1개 결과: 히어로 배지 = '{품목} 1위'", one["badge"] == f"{CAT_LABEL[cat_id]} 1위", str(one["badge"]))
+            page.click('#mallSheetBtn')
+            page.wait_for_timeout(250)
+            page.click('#mallResetBtn')
+            page.click('#mallApplyBtn')
+            page.wait_for_timeout(250)
+            page.click('#allChip')
+            page.wait_for_timeout(400)
+            reset2 = page.evaluate("() => ({ sub: document.querySelector('.feed-sub').textContent, slides: document.querySelectorAll('.hero-slide').length, cardCount: document.querySelectorAll('.card').length, rank: document.querySelector('.card .rank-chip')?.textContent })")
+            check("1개 결과 확인 후 전체 복귀 · 그리드 다시 2위부터", reset2["sub"] == f"{TOTAL}개" and reset2["slides"] == 3 and reset2["rank"] == "2" and reset2["cardCount"] == 60, json.dumps(reset2, ensure_ascii=False))
+        else:
+            check("1개 결과 조합(쇼핑몰×품목) 존재", False, "현재 피드에 결과 1개인 조합 없음")
+
         # 한 몰에 오퍼가 여러 개인 교차 상품 → 몰별로 1행(그 몰 최저가)만
         page.click('#mallSheetBtn')
         page.wait_for_timeout(250)
@@ -573,11 +630,22 @@ def main():
         page.wait_for_timeout(200)
         page.click('#mallApplyBtn')
         page.wait_for_timeout(500)
-        hw_id = page.evaluate("() => [...document.querySelectorAll('.card')].find(x => x.querySelector('.card-name')?.textContent === '아토베리어365 크림')?.dataset.id")
-        check("화해 필터: '아토베리어365 크림' 카드 발견", bool(hw_id), str(hw_id))
-        page.evaluate("(id) => document.querySelector(`.card[data-id=\"${id}\"]`)?.scrollIntoView({ block: 'center' })", hw_id)
-        page.wait_for_timeout(400)
-        page.click(f'.card[data-id="{hw_id}"] .card-link')
+        hw = page.evaluate("""() => {
+          const el = [...document.querySelectorAll('.card, .hero-slide')].find(x => (x.querySelector('.card-name') || x.querySelector('.hero-name'))?.textContent === '아토베리어365 크림');
+          if (!el) return null;
+          const hero = el.classList.contains('hero-slide');
+          return { id: hero ? el.querySelector('.hero-link')?.dataset.open : el.dataset.id, hero };
+        }""")
+        hw_id = hw["id"] if hw else None
+        check("화해 필터: '아토베리어365 크림' 카드 발견(히어로 1위 포함)", bool(hw_id), str(hw))
+        if hw and hw["hero"]:
+            page.evaluate("() => window.scrollTo(0, 0)")
+            page.wait_for_timeout(200)
+            page.click('.hero-slide .hero-link')
+        else:
+            page.evaluate("(id) => document.querySelector(`.card[data-id=\"${id}\"]`)?.scrollIntoView({ block: 'center' })", hw_id)
+            page.wait_for_timeout(400)
+            page.click(f'.card[data-id="{hw_id}"] .card-link')
         page.wait_for_timeout(500)
         mc = page.evaluate("""() => ({
           open: !document.querySelector('#cmpSheet').hidden,
@@ -627,7 +695,7 @@ def main():
         page.click('#tabbar .tab[data-tab="settings"]')
         page.wait_for_timeout(450)
         st = page.evaluate("""() => ({ h: document.querySelector('.panel-h')?.textContent, src: document.querySelectorAll('.src-row').length, links: [...document.querySelectorAll('.link-row a')].map(a => a.getAttribute('href')), weights: document.querySelectorAll('.weight-list li').length, foot: document.querySelector('.foot-note')?.textContent, text: document.querySelector('#feed').textContent.replace(/\\s+/g, ' ') })""")
-        check("설정: 출처 14곳 · 가중치 4 · 약관 링크 · v1.2 표기", st["h"] == "설정" and st["src"] == 14 and st["weights"] == 4 and "./privacy.html" in st["links"] and st["foot"].startswith("오늘의쇼핑 v1.2"), f"{st['src']} / {st['foot'][:40]}")
+        check("설정: 출처 14곳 · 가중치 4 · 약관 링크 · v1.2.1 표기", st["h"] == "설정" and st["src"] == 14 and st["weights"] == 4 and "./privacy.html" in st["links"] and st["foot"].startswith("오늘의쇼핑 v1.2.1"), f"{st['src']} / {st['foot'][:40]}")
         check("설정: 소비자 문구 유지", ("방금 확인 · 정상" in st["text"]) and ("약 1시간마다" in st["text"]), "")
         # 다크 모드 전환 (설정 화면)
         page.click('[data-theme-opt="dark"]')
