@@ -263,25 +263,32 @@ def main():
         page.evaluate("() => document.querySelector('[data-hero-dot=\"0\"]').click()")
         page.wait_for_timeout(600)
 
-        # 가로로 긴 이미지(실제 하프클럽 1.78:1 상품) → 자동 contain + padding 10px
-        page.click('#catChips .chip[data-cat="outer"]')
-        page.wait_for_timeout(500)
-        page.evaluate("() => document.querySelector('.card[data-id=\"halfclub:444010210\"]')?.scrollIntoView({ block: 'center' })")
-        page.wait_for_timeout(1200)
+        # 가로로 긴 이미지(가로/세로 > 1.25) → onLoad 자동 contain + padding 10px
+        # (피드 데이터에 가로 이미지 상품이 있고 없고와 무관하게 검증하도록 2:1 이미지를 실제 카드 img에 주입)
         wide_js = """() => {
-          const card = document.querySelector('.card[data-id="halfclub:444010210"]');
-          if (!card) return { found: false };
+          const card = document.querySelector('.card');
           const media = card.querySelector('.card-media');
           const img = media.querySelector('img');
           const cs = getComputedStyle(img);
           const m = media.getBoundingClientRect();
-          return { found: true, contain: media.classList.contains('is-contain'), loaded: media.classList.contains('is-loaded'), fit: cs.objectFit, pad: cs.paddingTop, nw: img.naturalWidth, nh: img.naturalHeight, ratio: +(m.width / m.height).toFixed(3), loading: img.getAttribute('loading') };
+          return { contain: media.classList.contains('is-contain'), loaded: media.classList.contains('is-loaded'), fit: cs.objectFit, pad: cs.paddingTop, nw: img.naturalWidth, nh: img.naturalHeight, ratio: +(m.width / m.height).toFixed(3) };
         }"""
+        page.evaluate("""() => {
+          const img = document.querySelector('.card .card-media img');
+          window.__origSrc = img.getAttribute('src');
+          window.__origData = img.dataset.src || null;
+          img.loading = 'eager';
+          img.src = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="400"><rect width="800" height="400" fill="#d8c7b6"/></svg>');
+        }""")
+        page.wait_for_timeout(500)
         wide = page.evaluate(wide_js)
-        print("   가로 이미지 카드:", json.dumps(wide, ensure_ascii=False))
-        check("가로로 긴 이미지 자동 contain + padding 10px (naturalWidth/naturalHeight>1.25)", wide.get("found") and wide["loaded"] and wide["nw"] / wide["nh"] > 1.25 and wide["contain"] and wide["fit"] == "contain" and wide["pad"] == "10px" and abs(wide["ratio"] - 0.75) <= 0.02, json.dumps(wide))
-        page.click('#allChip')
-        page.wait_for_timeout(450)
+        print("   가로 이미지 주입 카드:", json.dumps(wide, ensure_ascii=False))
+        check("가로로 긴 이미지 자동 contain + padding 10px (naturalWidth/naturalHeight>1.25)", wide["loaded"] and wide["nw"] / wide["nh"] > 1.25 and wide["contain"] and wide["fit"] == "contain" and wide["pad"] == "10px" and abs(wide["ratio"] - 0.75) <= 0.02, json.dumps(wide))
+        # 원래 이미지로 되돌리면 contain 해제
+        page.evaluate("""() => { const img = document.querySelector('.card .card-media img'); img.src = window.__origSrc; }""")
+        page.wait_for_timeout(600)
+        backw = page.evaluate(wide_js)
+        check("세로·정사각 이미지로 돌아오면 contain 해제(cover)", (not backw["contain"]) and backw["fit"] == "cover", json.dumps(backw))
         page.evaluate("() => window.scrollTo(0, 0)")
         page.wait_for_timeout(200)
 
@@ -523,12 +530,14 @@ def main():
         page.click('#crossChip')
         page.wait_for_timeout(400)
 
-        # 일반 단품 클릭 → 시트 없이 바로 새 탭 이동
-        pages_before = len(ctx.pages)
-        single_id = page.evaluate("() => document.querySelector('.card').dataset.id")
+        # 일반 단품 클릭 → 시트 없이 바로 새 탭 이동 (판매처 1곳인 상품을 골라서)
+        ids = page.evaluate("() => [...document.querySelectorAll('.card')].map(c => c.dataset.id)")
+        single_id = next(i for i in ids if BY_ID[i]["cross"] == 1)
         single_p = BY_ID[single_id]
+        page.evaluate("(id) => document.querySelector(`.card[data-id=\"${id}\"]`)?.scrollIntoView({ block: 'center' })", single_id)
+        page.wait_for_timeout(300)
         with ctx.expect_page() as pinfo2:
-            page.click('.card .card-link')
+            page.click(f'.card[data-id="{single_id}"] .card-link')
         pop2 = pinfo2.value
         page.wait_for_timeout(300)
         pop2_url = pop2.url
@@ -673,14 +682,17 @@ def main():
         check("390 다크: 이미지 로드", dark["loaded"] >= 20, str(dark["loaded"]))
         page.wait_for_timeout(1700)  # ↓ 플로팅 버튼 자동 숨김 뒤 깔끔한 캡처
         # 다크에서도 가로 이미지 contain 확인
-        page.click('#catChips .chip[data-cat="outer"]')
+        page.evaluate("""() => {
+          const img = document.querySelector('.card .card-media img');
+          img.loading = 'eager';
+          img.src = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="400"><rect width="800" height="400" fill="#d8c7b6"/></svg>');
+        }""")
         page.wait_for_timeout(500)
-        page.evaluate("() => document.querySelector('.card[data-id=\"halfclub:444010210\"]')?.scrollIntoView({ block: 'center' })")
-        page.wait_for_timeout(1200)
         wdark = page.evaluate(wide_js)
-        check("390 다크: 가로 이미지 contain + 프레임 다크 배경 유지", wdark.get("contain") and wdark.get("fit") == "contain" and wdark.get("pad") == "10px" and dark["mediaBg"] == "rgb(30, 32, 37)", json.dumps(wdark))
-        page.click('#allChip')
-        page.wait_for_timeout(450)
+        check("390 다크: 가로 이미지 contain + 프레임 다크 배경 유지", wdark["contain"] and wdark["fit"] == "contain" and wdark["pad"] == "10px" and dark["mediaBg"] == "rgb(30, 32, 37)", json.dumps(wdark))
+        page.reload(wait_until="networkidle")
+        page.wait_for_selector(".hero-slide", timeout=15000)
+        wait_images(page)
         page.evaluate("window.scrollTo(0, 0)")
         page.wait_for_timeout(1700)  # ↓ 플로팅 버튼 자동 숨김 뒤 깔끔한 캡처
         page.screenshot(path=os.path.join(OUT_DIR, "oneulshopping_v12_dark_390.png"))
