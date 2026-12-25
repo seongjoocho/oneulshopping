@@ -26,6 +26,7 @@ npm run check:release   # 테스트 광고 ID·미입력 이메일이 남아 있
 
 | 항목 | 값 / 설명 |
 |---|---|
+| `appId` / `appName` | `com.oneulshopping.app` / `오늘의쇼핑` (capacitor.config.json 과 같은 값 — 참고용) |
 | `version.name` / `version.build` | `1.0.0` / `1` — 새로 올릴 때마다 `build`를 1씩 올립니다. |
 | `siteUrl` | `https://oneulshopping-app.vercel.app` (끝에 `/` 없음) |
 | `linkMode` | `inapp` = 인앱 브라우저(SFSafariViewController), `external` = 기기 기본 브라우저 |

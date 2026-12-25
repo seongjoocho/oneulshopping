@@ -1,4 +1,6 @@
 {
+  "appId": "com.oneulshopping.app",
+  "appName": "오늘의쇼핑",
   "version": { "name": "1.0.0", "build": 1 },
   "siteUrl": "https://oneulshopping-app.vercel.app",
   "linkMode": "inapp",
