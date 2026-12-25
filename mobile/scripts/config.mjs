@@ -38,7 +38,7 @@ export function resolveConfig(raw) {
 
   const ads = {};
   /* 실제 광고 모드에서 한 플랫폼의 세 ID 가 모두 비어 있으면 "아직 그 플랫폼 앱을 등록하지 않음(보류)"으로 본다.
-     (예: Android 만 출시 준비 완료 · iOS 는 추후 등록) 보류 플랫폼은 ads[platform] = null 로 두고 pending 에 기록한다.
+     (예: 한쪽 플랫폼만 출시 준비 완료 · 다른 쪽은 추후 등록) 보류 플랫폼은 ads[platform] = null 로 두고 pending 에 기록한다.
      하나라도 입력했는데 비었거나 형식이 틀리면 오류다. */
   const pending = [];
   for (const platform of ['android', 'ios']) {

@@ -4,7 +4,7 @@
 최신 상품 목록은 `https://oneulshopping-app.vercel.app/data/feed.json`에서 받고, 실패하면 마지막으로 받은 목록이나 앱에 포함된 목록을 표시합니다.
 
 Capacitor 9는 iOS 16 이상을 요구하므로, iOS 15를 지원하는 8 버전을 사용합니다.
-Android 패키지(`com.oneulshopping.app`)는 준비만 끝난 상태로, **Android AdMob ID 3개는 아직 발급 전**입니다.
+Android 패키지(`com.oneulshopping.app`)는 준비가 끝났고, **Android AdMob 실제 ID 3개가 반영**되어 있습니다.
 
 ## 명령
 
@@ -34,18 +34,14 @@ npm run check:release   # 테스트 광고 ID·미입력 ID·미입력 이메일
 | `linkMode` | `inapp` = 인앱 브라우저(SFSafariViewController / Custom Chrome Tab), `external` = 기기 기본 브라우저 |
 | `admob.useTestAds` | `false` (실제 ID) |
 | `admob.ios` | 앱 ID `ca-app-pub-6790577552144462~3677375067` · 배너 `/7118247425` · 네이티브 `/9915480352` |
-| `admob.android` | **비어 있음(보류)** — 앱 ID·배너·네이티브 3칸이 빈 문자열 슬롯입니다. 발급 후 3개 값만 붙여 넣고 `npm run sync:android` |
+| `admob.android` | 앱 ID `ca-app-pub-6790577552144462~6590925975` · 배너 `/6169263300` · 네이티브 `/7510265130` |
 
-### Android AdMob ID — 지금 상태와 저녁에 할 일
+### Android AdMob ID — 반영 상태
 
-- Android AdMob ID 3개는 아직 발급 전이라 `admob.android` 의 세 칸이 비어 있습니다. **iOS ID 를 Android 칸에 넣지 마세요.**
-- 세 칸이 비어 있는 동안(보류)에는:
-  - `android/app/src/main/res/values/admob.xml` 에 **Google 공식 Android 테스트 앱 ID**(`ca-app-pub-3940256099942544~3347511713`)가 PLACEHOLDER 로 들어가 있어 `.aab` 빌드가 그대로 됩니다.
-  - 앱 안에서는 Android 광고를 요청하지 않고(광고 없이 정상 동작) 건너뜁니다.
-  - `npm run check:release` 와 Android 릴리스 워크플로가 **실패**하므로 테스트 ID 가 그대로 스토어에 올라가지 않습니다.
-- 발급 후 할 일: AdMob → 앱 추가(Android) → 앱 ID(`~`) + 광고 단위 배너(`/`) + 네이티브(`/`, 미디어 유형에서 **동영상 제외**) 발급 →
-  `app.config.json` 의 `admob.android.appId` · `bannerId` · `nativeId` 세 칸에 각각 붙여 넣기 →
-  `cd mobile && npm run sync:android` → `npm run check:release` 가 `출시 점검 통과` 인지 확인 → `npm test`.
+- Android AdMob 실제 ID 3개가 `admob.android` 에 들어가 있고, `npm run build` / `npm run sync:android` 가 `android/app/src/main/res/values/admob.xml` 의 `admob_app_id` 와 앱 번들(`www/native/native.js`)에 반영합니다. **iOS ID 를 Android 칸에 넣지 마세요.**
+- 값을 바꿀 때는 `app.config.json` 의 `admob.android.appId` · `bannerId` · `nativeId` 세 칸만 고치고 `cd mobile && npm run sync:android` → `npm run check:release` 가 `출시 점검 통과` 인지 확인 → `npm test`.
+- `npm run check:release` 와 Android 릴리스 워크플로는 실제 ID 가 아니거나 테스트 ID 가 섞이면 **실패**하므로 테스트 ID 가 그대로 스토어에 올라가지 않습니다.
+- 광고 단위: 배너(`/6169263300`), 네이티브(`/7510265130`, 미디어 유형에서 동영상 제외).
 
 ### 광고 동작 (`src/ads.js` · `src/native.js`)
 
@@ -98,7 +94,7 @@ base64 -w0 upload-keystore.jks                      # → ANDROID_KEYSTORE_BASE6
 ### 1) GitHub Actions 로 빌드 (권장 · `downloads/oneulshopping-android-release.yml`)
 
 `.github/workflows/android-release.yml` 로 저장소에 한 번 추가한 뒤, Actions → "오늘의쇼핑 Android 릴리스 AAB 빌드 (서명)" → Run workflow(versionCode = `app.config.json` 의 `version.build`) 를 누르면
-서명된 `.aab` 가 Artifact(`oneulshopping-signed-aab-b<번호>`)로 올라옵니다. 워크플로가 `npm run check:release` 로 Android AdMob ID 가 채워졌는지 먼저 확인하므로, ID 입력 전에는 실행해도 중간에 멈춥니다.
+서명된 `.aab` 가 Artifact(`oneulshopping-signed-aab-b<번호>`)로 올라옵니다. 워크플로가 `npm run check:release` 로 실제 AdMob ID 가 유지되는지 먼저 확인하므로, 테스트 ID 나 빈 ID 로는 실행이 중간에 멈춥니다.
 (Pickle GitHub 연결은 workflows 파일을 쓸 수 없어 이 파일도 저장소에 직접 커밋하지 않았습니다 — GitHub 웹에서 1회 추가.)
 
 ### 2) Play Console

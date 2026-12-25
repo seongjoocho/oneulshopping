@@ -58,14 +58,16 @@ test('피드 주소만 가로챔', () => {
   assert.ok(!isFeedUrl('https://oneulshopping-app.vercel.app/'));
 });
 
-test('현재 app.config.json 은 유효함 (iOS 실제 ID · Android 보류)', () => {
+test('현재 app.config.json 은 유효함 (iOS · Android 모두 실제 ID)', () => {
   const cfg = resolveConfig(loadConfig());
   assert.equal(cfg.useTestAds, false);
   assert.equal(cfg.ads.ios.appId, 'ca-app-pub-6790577552144462~3677375067');
   assert.equal(cfg.ads.ios.bannerId, 'ca-app-pub-6790577552144462/7118247425');
   assert.equal(cfg.ads.ios.nativeId, 'ca-app-pub-6790577552144462/9915480352');
-  assert.equal(cfg.ads.android, null);
-  assert.deepEqual(cfg.pending, ['android']);
+  assert.equal(cfg.ads.android.appId, 'ca-app-pub-6790577552144462~6590925975');
+  assert.equal(cfg.ads.android.bannerId, 'ca-app-pub-6790577552144462/6169263300');
+  assert.equal(cfg.ads.android.nativeId, 'ca-app-pub-6790577552144462/7510265130');
+  assert.deepEqual(cfg.pending, []);
 });
 
 test('테스트 광고 모드는 Google 데모 ID 사용', () => {
@@ -106,19 +108,19 @@ test('Android 프로젝트: 패키지명·버전( app.config.json )·AdMob 메�
   assert.match(strings, /<string name="package_name">com\.oneulshopping\.app<\/string>/);
 });
 
-test('Android AdMob 자리: 보류 중에는 Google 공식 테스트 앱 ID PLACEHOLDER, iOS ID 가 Android 에 새어 나가지 않음', () => {
+test('Android AdMob 자리: 실제 Android 앱 ID 반영, Google 테스트 ID · iOS ID 가 Android 에 새어 나가지 않음', () => {
   const admobXml = readFileSync(join(MOBILE_DIR, 'android', 'app', 'src', 'main', 'res', 'values', 'admob.xml'), 'utf8');
-  // app.config.json admob.android 가 비어 있는 동안(보류)은 Google 공식 Android 테스트 앱 ID 가 자리를 지킨다
   const cfg = resolveConfig(loadConfig());
-  assert.equal(cfg.ads.android, null);
-  assert.ok(admobXml.includes(TEST_ADS.android.appId), 'admob.xml 에 Google 테스트 앱 ID PLACEHOLDER 가 있어야 합니다');
+  assert.ok(cfg.ads.android, 'admob.android 실제 ID 가 채워져 있어야 합니다');
+  assert.ok(admobXml.includes(cfg.ads.android.appId), 'admob.xml 에 Android 실제 앱 ID 가 들어 있어야 합니다');
+  assert.ok(!admobXml.includes(TEST_ADS.android.appId), 'admob.xml 에 Google 테스트 앱 ID 가 남아 있으면 안 됩니다');
 
-  // iOS AdMob ID 3개는 Android 소스 어디에도 들어가면 안 된다
+  // Google 테스트 ID 와 iOS AdMob ID 3개는 Android 소스 어디에도 들어가면 안 된다
   const ios = loadConfig().admob.ios;
   for (const f of androidFiles()) {
     const text = readFileSync(f, 'utf8');
-    for (const id of [ios.appId, ios.bannerId, ios.nativeId]) {
-      assert.ok(!text.includes(id), `${f} 에 iOS AdMob ID 가 들어 있습니다: ${id}`);
+    for (const id of [ios.appId, ios.bannerId, ios.nativeId, TEST_ADS.android.appId, TEST_ADS.android.bannerId, TEST_ADS.android.nativeId]) {
+      assert.ok(!text.includes(id), `${f} 에 들어가면 안 되는 AdMob ID 가 있습니다: ${id}`);
     }
   }
 });

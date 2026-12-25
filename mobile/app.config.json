@@ -7,9 +7,9 @@
   "admob": {
     "useTestAds": false,
     "android": {
-      "appId": "",
-      "bannerId": "",
-      "nativeId": ""
+      "appId": "ca-app-pub-6790577552144462~6590925975",
+      "bannerId": "ca-app-pub-6790577552144462/6169263300",
+      "nativeId": "ca-app-pub-6790577552144462/7510265130"
     },
     "ios": {
       "appId": "ca-app-pub-6790577552144462~3677375067",
