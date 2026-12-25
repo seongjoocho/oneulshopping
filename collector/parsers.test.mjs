@@ -8,11 +8,12 @@ import { fileURLToPath } from 'node:url';
 import {
   parseMusinsa, parse29cm, parseWconcept, parseNike, parseAbcmart, parseSsf, parseSsg, parseKurly,
   parseDaiso, parseHmall, parseCjonstyle, parseHwahae, parseHalfclub, decodeDevalue, hmallImageUrl,
+  extractBrandFromName, normalizeDiscount, encodeFeed, decodeFeed,
 } from './collect.mjs';
 import { classify, visibleCategories, CATEGORY_IDS } from './classify.mjs';
 import {
   percentile, reviewNorm, discountNorm, crossNorm, scoreProduct, computeScores, isHot,
-  markCross, sortProducts, brandKey, nameTokens,
+  markCross, sortProducts, brandKey, nameTokens, dedupeProducts, isBundleName,
 } from './ranking.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -180,13 +181,13 @@ test('halfclub: devalue 평탄 배열 디코딩 · 최종가/원가/할인율', 
 
 /* ───────────── 분류기 ───────────── */
 
-test('classify: 상품명·몰 카테고리로 8개 품목 + other', () => {
+test('classify: 상품명·몰 카테고리로 품목 + other (v1.1 아우터 분리)', () => {
   const c = (name, siteCategory, site) => classify({ name, brand: '', siteCategory, site });
   assert.equal(c('노스페이스 하이브리드 다운'), 'padding');
   assert.equal(c('아크테릭스 세륨 후디 남성'), 'longsleeve');
-  assert.equal(c('91 SHEARLING JACKET', '여성의류 아우터'), 'longsleeve');
+  assert.equal(c('91 SHEARLING JACKET', '여성의류 아우터'), 'outer');
   assert.equal(c('PWC RIBBED TEE', '여성의류 상의'), 'longsleeve');
-  assert.equal(c('플라워 그래픽 테디플리스 점퍼'), 'longsleeve');
+  assert.equal(c('플라워 그래픽 테디플리스 점퍼'), 'outer');
   assert.equal(c('캐시미어100 루즈핏 브이넥 풀오버'), 'knit');
   assert.equal(c('울혼방 반넥 풀오버'), 'knit');
   assert.equal(c('25FW 라이크라 핀턱 와이드 슬랙스 데님'), 'pants');
@@ -313,4 +314,336 @@ test('정렬: 종합 | 인기순 | 할인순', () => {
   assert.deepEqual(sortProducts(list, 'discount').map((x) => x.id), ['a', 'c', 'b']);
   // 원본 배열은 건드리지 않는다
   assert.equal(list[0].id, 'a');
+});
+
+/* ═════════════ v1.1 회귀 — 교차 QA 치명·권장 케이스 전수 ═════════════ */
+
+const C = (name, brand = '', siteCategory = '', site = '') => classify({ name, brand, siteCategory, site });
+
+test('v1.1 분류: 아우터 탭 분리 — 코트·자켓·점퍼·무스탕·시어링·플리스는 긴팔/패딩이 아니다', () => {
+  assert.equal(C('캐시미어 블렌드 오버사이즈 미니멀 발마칸 코트 [헤더 브라운]'), 'outer');
+  assert.equal(C('26FW [HIS] 발마칸 코트 - 블랙 HRCO6F802BK', '헤지스', '남성의류 코트'), 'outer');
+  assert.equal(C('[아르노] WOMAN 리버시블 무스탕 더플 코트 [BLACK]'), 'outer');
+  assert.equal(C('칼라넥 미디 무스탕 - 브라운', '8 seconds'), 'outer');
+  assert.equal(C('더플 무스탕 - 아이보리', '8 seconds'), 'outer');
+  assert.equal(C('UNISEX REVERSIBLE SHEARLING JACKET LIGHT BEIGE_UDJU5D121I1', '던스트'), 'outer');
+  assert.equal(C('FOX FUR HOODED GOOSE DOWN JACKET [3COLORS]', '하시에'), 'padding');
+  assert.equal(C('플라워 그래픽 테디플리스 점퍼 - 브라운', '8 seconds'), 'outer');
+  assert.equal(C('후리스 반집업 탑_셋업 - 애쉬', '8 seconds'), 'outer');
+  assert.equal(C('남성 페이크 무스탕 자켓_AAG4FP1106', '지오지아'), 'outer');
+  assert.equal(C('여성 롱기장 발마칸 핸드메이드 코트 BF607E-56N', 'LACOSTE'), 'outer');
+});
+
+test('v1.1 분류: 패딩/바지/신발 우선순위 — 패딩팬츠·구스다운 팬츠→바지, 패딩 슬립온·방한화→신발', () => {
+  assert.equal(C('메시제이 26FW 커브드 퀼팅 퍼 패딩팬츠 3종', '메시제이'), 'pants');
+  assert.equal(C('26FW신상 여성 구스다운 컴포터블 팬츠_블랙_HD5WLPT962', '데니스골프'), 'pants');
+  assert.equal(C('르까프 26FW 이지스텝 패딩 슬립온 여성용', '르까프'), 'shoes');
+  assert.equal(C('패딩 방한화(여) 스노우히트', '월드컵'), 'shoes');
+  assert.equal(C('푸퍼 버클 슬립 온', '휠라'), 'shoes');
+  assert.equal(C('FOX FUR BELTED GOOSE DOWN [3COLORS]', '하시에'), 'padding');
+  assert.equal(C('[빙빙 PICK] (1차 리오더) COLLARLESS QUILTED PADDING JACKET [CREAM]', '하시에'), 'padding');
+  assert.equal(C('Fur collar long padding_2 Colors', '슬로우롤리'), 'padding');
+  // 알파카의 '파카'는 파카가 아니다
+  assert.equal(C('알파카 블렌드 하이넥 싱글 맥코트_C264MSG365', '씨씨콜렉트'), 'outer');
+  assert.equal(C('소프트 알파카 헨리넥 니트_블루', '케리두'), 'knit');
+});
+
+test('v1.1 분류: 니트 오염 차단 — 캐시미어 코트→아우터, 캐시미어 팬츠→바지, 캐시미어 머플러·니트 장갑→기타', () => {
+  assert.equal(C('캐시미어 코트'), 'outer');
+  assert.equal(C('CASHMERE 100 맥코트 - 차콜 그레이 HRCO6F803CG', '헤지스'), 'outer');
+  assert.equal(C('캐시미어 블렌드 플레어 기모코듀로이 팬츠', '지스튜디오'), 'pants');
+  assert.equal(C('100% 캐시미어 숄 머플러 Muffler Shawl LARGO (4color)', '프레조'), 'other');
+  assert.equal(C('PURE CASHMERE MUFFLER [BLUE]', '르셉템버'), 'other');
+  assert.equal(C('니트 시그니처 장갑 - 블랙 HFWW801CGLBLK', '헌터'), 'other');
+  assert.equal(C('pendant knit gloves_16colors', '마스마룰즈'), 'other');
+  assert.equal(C('알파카 블렌드 리브드 비니 HT8210 6컬러', '타티아나'), 'other');
+  assert.equal(C('울 버튼 니트 케이블 바라클라바', '누아트스튜디오'), 'other');
+  assert.equal(C('ALPACA SLIM KNIT LONG SKIRT (5COLOR)', '에브모우'), 'other');
+  assert.equal(C('MJ Pom-Pom Trim Knit Muffler / IVORY', '문선 아카이브'), 'other');
+  assert.equal(C('스카프 세트 카디건 - 그레이', '8 seconds'), 'knit');
+  assert.equal(C('라운드 스카프 니트 차콜 VW858', '브아빗포우먼'), 'knit');
+});
+
+test('v1.1 분류: 긴팔 탭에서 수트·원피스·스커트·코트·점퍼·반팔·민소매 제외', () => {
+  for (const name of [
+    '새틴 배색 재킷 플레어 원피스 JSAB0OP811',
+    'ONE BUTTON DETAIL SLEEVELESS DRESS [BLACK]',
+    '울 혼방 플리츠 스커트 - 애쉬',
+    '남성 수트 이탈리아 울 100% 까노니코 네이비',
+    '핸드메이드 하이넥 미디 코트 - 애쉬',
+    '캐시미어 블렌디드 하이넥 롱 코트 - 애쉬',
+    '울 부클 볼륨 블루종 점퍼 - 애쉬',
+    '네이린 반팔 퍼프 블라우스[charcoal]',
+    'PWC RIBBED EVERYDAY SHORT SLEEVE TEE_12COLOR',
+    'ONE BUTTON DETAIL SLEEVELESS TOP',
+  ]) {
+    assert.notEqual(C(name), 'longsleeve', `${name} → longsleeve 금지`);
+  }
+  assert.equal(C('새틴 배색 재킷 플레어 원피스 JSAB0OP811'), 'other');
+  assert.equal(C('울 혼방 플리츠 스커트 - 애쉬'), 'other');
+  assert.equal(C('남성 수트 이탈리아 울 100% 까노니코 네이비'), 'other');
+  assert.equal(C('네이린 반팔 퍼프 블라우스[charcoal]', '하우투러브미'), 'other');
+  assert.equal(C('PWC RIBBED EVERYDAY SHORT SLEEVE TEE_12COLOR', '파르티멘토 우먼'), 'other');
+});
+
+test('v1.1 분류: 브랜드명·[대괄호] 오매칭 차단 — 망고(식품)·스킨(뷰티)·보충제', () => {
+  // W컨셉 [망고매니플리즈] … 가 '망고'로 식품에 가던 버그
+  assert.equal(C('[단독][NEW컬러 발매] BELLO WOOL COAT_3COLORS', '망고매니플리즈'), 'outer');
+  assert.equal(C('[단독]HARNEY FUR VEST_CREAM', '망고매니플리즈'), 'outer');
+  // W컨셉 [디자인스킨] … 소파 가 '스킨'으로 뷰티에 가던 버그
+  assert.equal(C('플레이 테이블 소파(미끄럼틀+계단)', '디자인스킨'), 'living');
+  // 보충제는 무신사 뷰티에 있어도 식품
+  assert.equal(C('[신제품+휴대용2포증정] 고함량 bcaa 7000mg 엑스텐드 제로슈가 레몬맛 50회분', '엑스텐드', '', 'musinsa_beauty'), 'food');
+  assert.equal(C('저스트 크레아틴 모노 하이드레이트 대용량 1.2kg 400회분', '잠백이', '', 'musinsa_beauty'), 'food');
+  assert.equal(C('[36팩] 더단백 드링크 8종 택2 골라담기', '빙그레', '', 'musinsa_beauty'), 'food');
+  // 단, 무신사 뷰티의 스킨케어는 식품 키워드(글루타치온 등)가 있어도 뷰티
+  assert.equal(C('글루타치온샷 비쓰리 맑은 톤 토너', '잇츠스킨', '', 'hwahae'), 'beauty');
+  assert.equal(C('아쿠아 시카 부스터 바디미스트 150ml', '에스네이처', '', 'musinsa_beauty'), 'beauty');
+});
+
+test('v1.1 분류: 뷰티←식품 오매칭 차단 — 삼립호빵(립)·크림 짬뽕·바다포도·젤리 스킨팩', () => {
+  assert.equal(C('[삼립호빵] 호호 불어먹는 호빵 5종, 택1', '', '', 'kurly'), 'food');
+  assert.equal(C('[니뽕내뽕] 크뽕 (크림 짬뽕)', '', '', 'kurly'), 'food');
+  assert.equal(C('[니뽕내뽕] 맵크뽕 (매운 크림 짬뽕)', '', '', 'kurly'), 'food');
+  assert.equal(C('[KF365] 오리지널 바베큐폭립 2종', '', '', 'kurly'), 'food');
+  assert.equal(C('[미즈컨테이너] 시그니처 메뉴 4종 (택1)', '', '', 'kurly'), 'food');
+  assert.equal(C('[스킨팩 1위] [화잘먹/80매]마미케어 바다포도 스킨팩', '마미케어', '패드', 'daiso'), 'beauty');
+  assert.equal(C('[신상 스킨팩 1위] [화잘먹치트키]VT PDRN 톤온 젤리 스킨팩 60매입', 'VT', '패드', 'daiso'), 'beauty');
+  assert.equal(C('생기 립밤 3g', '비레디', '', 'musinsa_beauty'), 'beauty');
+  assert.equal(C('립 슬리핑 마스크 20g', '라네즈', '', 'musinsa_beauty'), 'beauty');
+});
+
+test('v1.1 분류: 신발←바지 오매칭 차단 — 부츠컷은 바지', () => {
+  assert.equal(C('부츠컷 기모데님 - 스카이 블루', '8 seconds'), 'pants');
+  assert.equal(C('[겨울ver.]부츠컷 밴딩 슬랙스(숏,롱, 4size)', '아키타이프'), 'pants');
+  assert.equal(C('코듀로이 밍크기모 부츠컷팬츠 (Brown)'), 'pants');
+  assert.equal(C('Ankle Boots_Lana R2768b_3.5cm', '레이첼콕스'), 'shoes');
+  assert.equal(C('미들 부츠(4cm)_VAFL01(M)', '벨브'), 'shoes');
+});
+
+test('v1.1 분류: 리빙 오염·기타 누락 회수 — 골드바·18K 주얼리→기타, 컬리 식품, 크리넥스 비데→리빙', () => {
+  assert.equal(C('피주얼리(주)  순금 골드바 3.75g 24k 99.9%'), 'other');
+  assert.equal(C('한국금거래소 골드바 11.25g'), 'other');
+  assert.equal(C('(골든클레프) 18K 선셋 목걸이'), 'other');
+  assert.equal(C('(실로) 18K 투톤 피가로 브레이슬릿'), 'other');
+  assert.equal(C('(블루오로) 18K 스파이럴 메쉬 오픈링'), 'other');
+  assert.equal(C('layered slender ring,실반지,레이어드 링(silver 925)'), 'other');
+  assert.equal(C('(실버925) 모이사나이트 0.25캐럿 목걸이 DN0008', '타티아나'), 'other');
+  assert.equal(C('(반지 괄사)', '하우아', '', 'musinsa_beauty'), 'beauty');
+  assert.equal(C('울트라클린 화이트 비데 3겹 33M*30롤', '크리넥스'), 'living');
+  assert.equal(C('3겹 천연펄프 화장지 (27m X 30롤)', '', '', 'kurly'), 'living');
+  assert.equal(C('[프로그] 고무장갑 컴포트 퍼플 3개입', '', '', 'kurly'), 'living');
+  assert.equal(C('이맛란 30구 (XL, 1800g)', '', '', 'ssg'), 'food');
+  assert.equal(C('[일상식탁] 부산식 얼큰 낙곱새', '', '', 'kurly'), 'food');
+  assert.equal(C('[호주산 소고기 목초육 치마살 구이용 300g', '', '', 'kurly'), 'food');
+  assert.equal(C('[도량] 철가방요리사 임태훈 셰프의 짬뽕 2인분', '', '', 'kurly'), 'food');
+  assert.equal(C('18K 스파이럴 메쉬 오픈링'), 'other');
+  // 기타(other) 누락 회수
+  assert.equal(C('[WOMEN] 타즈먼 II_Tasman II_1174470-CHE', '어그'), 'shoes');
+  assert.equal(C('[MEN] 타즈먼 가드 GTX - 체스넛 / 1180497-CHE', '어그', '', 'musinsa'), 'shoes');
+  assert.equal(C('[21차 리오더][기장선택가능][기모버전선택가능] US105 레귤러 플레어진 (블랙)', '어스'), 'pants');
+  assert.equal(C('에어 맥스 모토 2K W - 블랙:아이언 그레이 / HQ2056-012', '나이키'), 'shoes');
+  assert.equal(C('NBPDGF717B / U530JPB (BLACK)', '뉴발란스'), 'shoes');
+  assert.equal(C('NBNPG41033 / UNI 플라잉77 슈퍼라이트 후드형 헤비 구스다운 (5컬러)', '뉴발란스'), 'padding');
+  assert.equal(C('XA 프로 3D ALPINE ECHOES_L49187300', '살로몬'), 'shoes');
+  assert.equal(C('MIZUNO SKY PRIME_J1GM2650', '미즈노'), 'shoes');
+  assert.equal(C('Kora K400835-001', '캠퍼'), 'shoes');
+  assert.equal(C('내추럴 커버 파운데이션 PRO + 올인원 쿨 픽싱 미스트 30ml', '오브제', '', 'musinsa_beauty'), 'beauty');
+  assert.equal(C('아쿠아 오아시스 토너', '에스네이처', '', 'hwahae'), 'beauty');
+});
+
+test('v1.1 분류: 몰 카테고리 "신발"은 이름보다 먼저 — 나이키 코트 헤리티지·코트 레거시는 신발', () => {
+  assert.equal(C('나이키 코트 헤리티지 MS', '나이키', '신발', 'abcmart'), 'shoes');
+  assert.equal(C('나이키 코트 레거시 리프트 VS', '나이키', '신발', 'abcmart'), 'shoes');
+  assert.equal(C('조던 코트 커넥트 로우', '조던', '신발', 'abcmart'), 'shoes');
+  assert.equal(C('코트 버로우 로우 리크래프트 보이그레이드', '나이키', '신발', 'abcmart'), 'shoes');
+  assert.equal(C('에어포스 1 로우 플랙스 위트 된장', '나이키', '스포츠 스포츠슈즈', 'halfclub'), 'shoes');
+  // 반대로 신발 카테고리가 아니면 이름이 신발이어도 신발 규칙을 따른다
+  assert.equal(C('캐시미어 핸드메이드 롱코트', '텐먼스', '여성의류 코트', 'halfclub'), 'outer');
+  // 골프/아웃도어 의류 카테고리는 이름 규칙이 우선
+  assert.equal(C('여성 다운 후드 니트 가디건 TSN-82HG31-199', '테일러메이드', '골프 여성의류', 'halfclub'), 'padding');
+  assert.equal(C('더블 웜 플리스 후드 코트', '데일리블루', '여성의류 패딩/다운', 'halfclub'), 'outer');
+});
+
+test('v1.1 분류: 신발/니트 기타 케이스 — 슬라이드 지퍼백(living), 브라클라바 파카(outer), 벨트 디테일 코트(outer)', () => {
+  assert.equal(C('[열탕 소독] 슬라이드 실리콘 지퍼백 1.5 L', '', '저장용기', 'daiso'), 'living');
+  assert.equal(C('[시티 레저] 우먼즈 그리드 폴라 플리스 바라클라바 후디드 집업 [블랙]', '무신사 스탠다드 우먼'), 'outer');
+  assert.equal(C('시그니처 벨트 디테일 미디 코트 - 애쉬', 'kuho plus'), 'outer');
+  assert.equal(C('HANDMADE MUFFLER LAYERED COAT PALE BEIGE (W24CT1011PE)', '와이씨에이치'), 'outer');
+  assert.equal(C('레이스 레이어링 니트 아이보리 C205', '쎄씨'), 'knit');
+  assert.equal(C('데님 레이어드 크롭 니트 풀오버 [차콜]', '알리스'), 'knit');
+  assert.equal(C('[MAXZA] 여성 워싱 데님 카라 포켓 니트 가디건', '마쟈'), 'knit');
+  assert.equal(C('SIOT4220 페이크 양털 하이넥 집업_Black', '시야쥬'), 'outer');
+  assert.equal(C('[BEIGE] SHEY HALF FUR_GREIGE', '토와브'), 'outer');
+  assert.equal(C('여성 모달 (w) Basil Pajama Set', '조스라운지'), 'longsleeve');
+  assert.equal(C('(uni)도미토리 아코디언 파자마 밀크소다', '오끼뜨'), 'longsleeve');
+});
+
+test('v1.1 정가 없음 → 할인율 0 (화면에 할인율을 띄우지 않는다)', () => {
+  assert.deepEqual(normalizeDiscount(99000, null, 20), { originalPrice: null, discountRate: 0 });
+  assert.deepEqual(normalizeDiscount(99000, 0, 30), { originalPrice: null, discountRate: 0 });
+  assert.deepEqual(normalizeDiscount(9900, 9000, 5), { originalPrice: null, discountRate: 0 });
+  assert.deepEqual(normalizeDiscount(9900, 99000, 90), { originalPrice: 99000, discountRate: 90 });
+  assert.deepEqual(normalizeDiscount(50000, 100000, 0), { originalPrice: 100000, discountRate: 50 });
+  assert.deepEqual(normalizeDiscount(5000, 5400, 20), { originalPrice: 5400, discountRate: 20 });
+});
+
+test('v1.1 브랜드 추출: brand가 비었을 때 상품명 앞 [브랜드]만 안전하게 — 기획·가격·옵션 문구는 공란 유지', () => {
+  assert.equal(extractBrandFromName('[나이키] 에어맥스 모토 2K (여성) HQ2056-007'), '나이키');
+  assert.equal(extractBrandFromName('[르베리나] 호리 웜 데일리 허리스트링 퀄팅 롱 패딩원피스'), '르베리나');
+  assert.equal(extractBrandFromName('[에이스침대]BMA 1139-E CA2등급/LQ(퀸사이즈)'), '에이스침대');
+  assert.equal(extractBrandFromName('[삼립호빵] 호호 불어먹는 호빵 5종, 택1'), '삼립호빵');
+  assert.equal(extractBrandFromName('[KF365] 무항생제 1등급 닭 다리살 400g'), 'KF365');
+  assert.equal(extractBrandFromName('[TEDDY CREW] 테디크루 26FW 신클라우드 여성 패딩재킷 1종'), null);
+  assert.equal(extractBrandFromName('[최초가 399000원] 리오벨 26 FW 호주산 울 캐시미어 브러쉬드 보머 코트'), null);
+  assert.equal(extractBrandFromName('[SSG단독]더 리얼 피터루거소스 바베큐 폭립 450g'), null);
+  assert.equal(extractBrandFromName('[냉동][페루] 킹 칵테일 새우살 (26-30)'), null);
+  assert.equal(extractBrandFromName('[수산대전20%쿠폰]제주 토막은갈치 특대 300g'), null);
+  assert.equal(extractBrandFromName('[신세계상품권] 500,000원권 / 이마트, 신세계백화점 선택 교환'), null);
+  assert.equal(extractBrandFromName('[열탕 소독] 슬라이드 실리콘 지퍼백 1.5 L'), null);
+  assert.equal(extractBrandFromName('에어 맥스 엑시'), null);
+});
+
+test('v1.1 중복 제거: 같은 URL(무신사·무신사 뷰티)은 순위 높은 쪽 1건만', () => {
+  const list = [
+    { id: 'musinsa:7408394', site: 'musinsa', siteName: '무신사', brand: '무신사 스탠다드 뷰티', name: '[AAKAM 컬래버] DÉJÀ VU(데자뷔) EDP 50ml + 비니 1EA', price: 70900, url: 'https://www.musinsa.com/products/7408394', rank: 52, siteTotal: 101 },
+    { id: 'musinsa_beauty:7408394', site: 'musinsa_beauty', siteName: '무신사 뷰티', brand: '무신사 스탠다드 뷰티', name: '[AAKAM 컬래버] DÉJÀ VU(데자뷔) EDP 50ml + 비니 1EA', price: 70900, url: 'https://www.musinsa.com/products/7408394', rank: 1, siteTotal: 102 },
+  ];
+  const out = dedupeProducts(list);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].id, 'musinsa_beauty:7408394');
+});
+
+test('v1.1 중복 제거: 같은 몰 같은 상품(색상·옵션·가격 차이 포함) 1건만, 다른 상품은 유지', () => {
+  const base = { site: 'abcmart', siteName: 'ABC마트', brand: '나이키' };
+  const list = [
+    { ...base, id: 'abcmart:1', name: '나이키 에어 맥스 엑시', price: 83000, url: 'https://abcmart.a-rt.com/product?prdtNo=1', rank: 12, siteTotal: 40 },
+    { ...base, id: 'abcmart:2', name: '나이키 에어 맥스 엑시', price: 83000, url: 'https://abcmart.a-rt.com/product?prdtNo=2', rank: 23, siteTotal: 40 },
+    // 제목은 같고 색상별 가격만 다른 ABC마트 옵션 중복
+    { ...base, id: 'abcmart:3', name: '나이키 코트 헤리티지 MS', price: 59000, url: 'https://abcmart.a-rt.com/product?prdtNo=3', rank: 11, siteTotal: 40 },
+    { ...base, id: 'abcmart:4', name: '나이키 코트 헤리티지 MS', price: 54000, url: 'https://abcmart.a-rt.com/product?prdtNo=4', rank: 10, siteTotal: 40 },
+    { ...base, id: 'abcmart:5', name: '에어 조던 스카이라인 로우 LE', price: 83000, url: 'https://abcmart.a-rt.com/product?prdtNo=5', rank: 9, siteTotal: 40, brand: '조던' },
+    { ...base, id: 'abcmart:6', name: '에어 조던 스카이라인 로우 LE', price: 90000, url: 'https://abcmart.a-rt.com/product?prdtNo=6', rank: 27, siteTotal: 40, brand: '조던' },
+    { ...base, id: 'abcmart:7', name: '푸마 태클', price: 65000, url: 'https://abcmart.a-rt.com/product?prdtNo=7', rank: 14, siteTotal: 40, brand: '푸마' },
+    { ...base, id: 'abcmart:8', name: '푸마 태클', price: 79000, url: 'https://abcmart.a-rt.com/product?prdtNo=8', rank: 24, siteTotal: 40, brand: '푸마' },
+    // 같은 몰 옵션(색상) 같은 가격 — 대괄호만 다름
+    { ...base, id: 'w:1', site: 'wconcept', siteName: 'W컨셉', brand: '하우투러브미', name: '알마 하이넥 캐시미어 핸드메이드 코트[gray]', price: 325000, url: 'https://m.wconcept.co.kr/Product/1', rank: 3, siteTotal: 200 },
+    { ...base, id: 'w:2', site: 'wconcept', siteName: 'W컨셉', brand: '하우투러브미', name: '알마 하이넥 캐시미어 핸드메이드 코트[brown]', price: 325000, url: 'https://m.wconcept.co.kr/Product/2', rank: 20, siteTotal: 200 },
+    // 다른 상품(1pack 9,200원 vs [2pack] 17,500원)은 둘 다 유지
+    { ...base, id: 'm:1', site: 'musinsa_beauty', siteName: '무신사 뷰티', brand: '투쿨포스쿨', name: '아트클래스 스머징 트임 라이너 (+클렌징패드)', price: 9200, url: 'https://www.musinsa.com/products/3776118', rank: 84, siteTotal: 102 },
+    { ...base, id: 'm:2', site: 'musinsa_beauty', siteName: '무신사 뷰티', brand: '투쿨포스쿨', name: '[2pack] 아트클래스 스머징 트임 라이너 (+클렌징패드/파우치/엣지라이너)', price: 17500, url: 'https://www.musinsa.com/products/3776129', rank: 90, siteTotal: 102 },
+    // 남성/여성 표기만 다른 같은 모델(같은 가격) → 1건
+    { ...base, id: 'n:1', site: 'nike', siteName: '나이키', brand: '나이키', name: '나이키 마인드 001 남성 프리게임 뮬', price: 119000, url: 'https://www.nike.com/kr/t/1', rank: 1, siteTotal: 24 },
+    { ...base, id: 'n:2', site: 'nike', siteName: '나이키', brand: '나이키', name: '나이키 마인드 001 여성 프리게임 뮬', price: 119000, url: 'https://www.nike.com/kr/t/2', rank: 4, siteTotal: 24 },
+  ];
+  const out = dedupeProducts(list);
+  const ids = out.map((x) => x.id).sort();
+  assert.deepEqual(ids, ['abcmart:1', 'abcmart:4', 'abcmart:5', 'abcmart:7', 'm:1', 'm:2', 'n:1', 'w:1']);
+});
+
+test('v1.1 교차 매칭: 다른 브랜드(람 vs 8 seconds)는 절대 묶지 않는다', () => {
+  const list = [
+    { id: 'w:1', site: 'wconcept', siteName: 'W컨셉', brand: '람', name: '코듀로이 스트레이트 팬츠_Navy' },
+    { id: 's:1', site: 'ssf', siteName: 'SSF샵', brand: '8 seconds', name: '코듀로이 스트레이트 팬츠 - 아이보리' },
+    { id: 'w:2', site: 'wconcept', siteName: 'W컨셉', brand: '람', name: '코듀로이 스트레이트 팬츠_아이보리' },
+    { id: 's:2', site: 'ssf', siteName: 'SSF샵', brand: '8 seconds', name: '코듀로이 스트레이트 팬츠 - 아이보리' },
+  ];
+  markCross(list);
+  assert.equal(list[0].crossCount, 1);
+  assert.equal(list[1].crossCount, 1);
+  assert.equal(list[3].crossCount, 1);
+});
+
+test('v1.1 교차 매칭: 같은 브랜드라도 상품이 다르면 묶지 않는다 (에어 맥스 엑시 vs 에어 포스, 타즈먼 vs 타즈먼 가드)', () => {
+  const list = [
+    { id: 'a:1', site: 'abcmart', siteName: 'ABC마트', brand: '나이키', name: '나이키 에어 맥스 엑시' },
+    { id: 'b:1', site: 'nike', siteName: '나이키', brand: '나이키', name: "나이키 에어 포스 1 '07 WB 남성 신발" },
+    { id: 'c:1', site: 'wconcept', siteName: 'W컨셉', brand: '어그', name: '[WOMEN] 타즈먼 II_Tasman II_1174470-CHE' },
+    { id: 'd:1', site: 'musinsa', siteName: '무신사', brand: '어그', name: '[MEN] 타즈먼 가드 GTX - 체스넛 / 1180497-CHE' },
+    { id: 'e:1', site: '29cm', siteName: '29CM', brand: '수아레 우먼', name: '(우먼)파인 메리노 울 100 브이넥 니트 멜란지' },
+    { id: 'f:1', site: 'wconcept', siteName: 'W컨셉', brand: '수아레 우먼', name: '(우먼)파인 메리노 울 100 라운드 니트 - 10 COLOR' },
+    { id: 'g:1', site: 'abcmart', siteName: 'ABC마트', brand: '나이키', name: '나이키 V5 RNR' },
+    { id: 'h:1', site: 'nike', siteName: '나이키', brand: '나이키', name: '나이키 V5 RNR 주니어 신발' },
+  ];
+  markCross(list);
+  for (const p of list) assert.equal(p.crossCount, 1, `${p.id} ${p.name}`);
+});
+
+test('v1.1 교차 매칭: 같은 브랜드 + 핵심 토큰 유사(클로브·슬로우롤리·에퓨레·아토베리어·웰라쥬)는 묶는다', () => {
+  const list = [
+    { id: 'a:1', site: '29cm', siteName: '29CM', brand: '클로브', name: '[셀럽 착용] Striped Fleece High-Neck Jacket (Camel)' },
+    { id: 'a:2', site: 'wconcept', siteName: 'W컨셉', brand: '클로브', name: '[6차리오더/셀럽] Striped Fleece High-Neck Jacket (Camel)' },
+    { id: 'b:1', site: 'wconcept', siteName: 'W컨셉', brand: '슬로우롤리', name: '[Beige단독][5차][현지 PICK] Fur collar long padding_2 Colors' },
+    { id: 'b:2', site: '29cm', siteName: '29CM', brand: '슬로우롤리', name: '[5차][현지 PICK] Fur collar long padding_2 Colors' },
+    { id: 'c:1', site: 'wconcept', siteName: 'W컨셉', brand: '에퓨레', name: 'ROBE Square Pumps (2color)' },
+    { id: 'c:2', site: '29cm', siteName: '29CM', brand: '에퓨레', name: 'ROBE Square Pumps (2color)' },
+    { id: 'd:1', site: 'musinsa_beauty', siteName: '무신사 뷰티', brand: '에스트라', name: '아토베리어365 크림 80ml 3개' },
+    { id: 'd:2', site: 'hwahae', siteName: '화해', brand: '에스트라', name: '아토베리어365 크림' },
+    { id: 'e:1', site: 'musinsa_beauty', siteName: '무신사 뷰티', brand: '웰라쥬', name: '리얼 히알루로닉 블루 100 앰플 60ml 2개 (+수딩크림 20ml 추가 증정)' },
+    { id: 'e:2', site: 'hwahae', siteName: '화해', brand: '웰라쥬', name: '리얼 히알루로닉 블루 100 앰플' },
+    { id: 'f:1', site: 'musinsa_beauty', siteName: '무신사 뷰티', brand: '비플레인', name: '녹두 약산성 클렌징 폼 160ml X 2개 (증정:블레미쉬 패드 10매)' },
+    { id: 'f:2', site: 'hwahae', siteName: '화해', brand: '비플레인', name: '녹두 약산성 클렌징폼' },
+  ];
+  markCross(list);
+  assert.equal(list[0].crossCount, 2);
+  assert.deepEqual(list[0].crossSites.sort(), ['29CM', 'W컨셉']);
+  assert.equal(list[2].crossCount, 2);
+  assert.equal(list[4].crossCount, 2);
+  assert.equal(list[6].crossCount, 2);
+  assert.equal(list[8].crossCount, 2);
+  assert.equal(list[10].crossCount, 2);
+  assert.equal(list[11].crossCount, 2);
+});
+
+test('v1.1 할인순: 연합전·기획전·모음전 묶음 상품은 뒤로 (할인순 1위 왜곡 방지)', () => {
+  assert.equal(isBundleName('까스텔바작 남성 울캐시 니트 연합전'), true);
+  assert.equal(isBundleName('[uni] 티세르 FW 신상 피치기모 긴팔 잠옷 파자마 모음전 16colors'), true);
+  assert.equal(isBundleName('남성 울캐시 하이넥 니트'), false);
+  const list = [
+    { id: 'bundle', rank: 1, siteTotal: 100, discountRate: 91, score: 84.3, bundle: true },
+    { id: 'normal', rank: 2, siteTotal: 50, discountRate: 90, score: 87.9, bundle: false },
+    { id: 'normal2', rank: 5, siteTotal: 50, discountRate: 60, score: 60, bundle: false },
+  ];
+  assert.deepEqual(sortProducts(list, 'discount').map((x) => x.id), ['normal', 'normal2', 'bundle']);
+});
+
+test('v1.1 가벼운 피드 형식: encodeFeed → cols 배열 한 줄 → decodeFeed 복원 라운드트립', () => {
+  const feed = {
+    app: '오늘의쇼핑', version: '1.1.0', generatedAt: '2026-12-25T09:00:00+09:00', generatedAtMs: 1,
+    guide: 'x', weights: {},
+    totals: { products: 1, sitesTotal: 1, sitesOk: 1, sitesFail: 0, sample: 0 },
+    categories: [{ id: 'all', label: '전체', count: 1 }],
+    sites: [{ id: 'musinsa', name: '무신사', ok: true, count: 1 }],
+    products: [{
+      id: 'musinsa:123', site: 'musinsa', siteName: '무신사', rank: 1, siteTotal: 10, brand: '나이키', name: '나이키 에어 맥스 엑시',
+      price: 83000, originalPrice: 129000, discountRate: 35, image: 'https://img/1.jpg', url: 'https://www.musinsa.com/products/123',
+      category: 'shoes', reviewCount: 5, rating: 4.5, crossCount: 2, crossSites: ['a', 'b'], pct: 1, score: 88.8, hot: true, bundle: false,
+    }],
+  };
+  const enc = encodeFeed(feed);
+  assert.ok(Array.isArray(enc.cols));
+  assert.ok(Array.isArray(enc.products[0]));
+  assert.equal(enc.guide, undefined); // 피드에서 불필요한 안내문·가중치 제거
+  const compactBytes = Buffer.byteLength(JSON.stringify(enc), 'utf8');
+  const objBytes = Buffer.byteLength(JSON.stringify(feed), 'utf8');
+  assert.ok(compactBytes < objBytes, `compact ${compactBytes} < ${objBytes}`);
+  const dec = decodeFeed(JSON.parse(JSON.stringify(enc)));
+  const p = dec.products[0];
+  assert.equal(p.id, 'musinsa:123');
+  assert.equal(p.site, 'musinsa');
+  assert.equal(p.siteName, '무신사');
+  assert.equal(p.brand, '나이키');
+  assert.equal(p.name, '나이키 에어 맥스 엑시');
+  assert.equal(p.price, 83000);
+  assert.equal(p.originalPrice, 129000);
+  assert.equal(p.discountRate, 35);
+  assert.equal(p.image, 'https://img/1.jpg');
+  assert.equal(p.url, 'https://www.musinsa.com/products/123');
+  assert.equal(p.category, 'shoes');
+  assert.equal(p.crossCount, 2);
+  assert.equal(p.score, 88.8);
+  assert.equal(p.hot, true);
+  assert.equal(p.bundle, false);
+  // 이미 객체 배열이면 그대로 반환
+  assert.equal(decodeFeed(feed), feed);
 });

@@ -4,7 +4,10 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-const CAT_LABEL = { all: '전체', padding: '패딩', knit: '니트', longsleeve: '긴팔', pants: '바지', shoes: '신발', beauty: '뷰티', living: '리빙', food: '식품', other: '기타' };
+const CAT_LABEL = { all: '전체', padding: '패딩', outer: '아우터', knit: '니트', longsleeve: '긴팔', pants: '바지', shoes: '신발', beauty: '뷰티', living: '리빙', food: '식품', other: '기타' };
+const GUIDE = '인기 순위 + 할인율 + 리뷰 + 여러 몰 동시 인기';
+const WEIGHTS = { pct: 0.62, discount: 0.18, review: 0.10, cross: 0.10 };
+const EAGER_COUNT = 20; // 첫 화면 20개(히어로 1 + 그리드 19)는 즉시 로드
 const PAGE = 60;
 const LS = { saved: 'osho.saved.v1', recent: 'osho.recent.v1', theme: 'osho.theme.v1', sort: 'osho.sort.v1', malls: 'osho.malls.v1' };
 
@@ -59,7 +62,8 @@ function relTime(ms) {
 const CMP = {
   score: (a, b) => b.score - a.score || b.pct - a.pct || (b.discountRate || 0) - (a.discountRate || 0) || String(a.id).localeCompare(String(b.id)),
   popular: (a, b) => b.pct - a.pct || b.score - a.score || String(a.id).localeCompare(String(b.id)),
-  discount: (a, b) => (b.discountRate || 0) - (a.discountRate || 0) || b.score - a.score || String(a.id).localeCompare(String(b.id)),
+  // 할인순 — 연합전·기획전·모음전 같은 묶음 상품은 뒤로 (할인율 상단 왜곡 방지)
+  discount: (a, b) => (a.bundle ? 1 : 0) - (b.bundle ? 1 : 0) || (b.discountRate || 0) - (a.discountRate || 0) || b.score - a.score || String(a.id).localeCompare(String(b.id)),
 };
 const sortList = (list, key) => [...list].sort(CMP[key] || CMP.score);
 
@@ -83,12 +87,48 @@ mq.addEventListener && mq.addEventListener('change', () => { if (state.themePref
 
 /* ───────────── 데이터 ───────────── */
 
+// v1.1 가벼운 피드 형식 — cols 배열 + 상품 한 줄 배열을 객체로 펼친다 (구버전 객체 배열도 그대로 지원)
+function expandFeed(data) {
+  if (!Array.isArray(data.cols) || !data.products.length || !Array.isArray(data.products[0])) {
+    // 구버전: siteName 이 상품마다 있음
+    return data;
+  }
+  const cols = data.cols;
+  const sites = data.sites || [];
+  data.products = data.products.map((r) => {
+    const o = {};
+    for (let i = 0; i < cols.length; i++) o[cols[i]] = r[i];
+    const s = typeof o.site === 'number' ? sites[o.site] : null;
+    const siteId = s ? s.id : String(o.site);
+    return {
+      id: `${siteId}:${o.id}`,
+      site: siteId,
+      siteName: s ? s.name : siteId,
+      brand: o.brand || '',
+      name: o.name,
+      price: o.price,
+      originalPrice: o.orig || 0,
+      discountRate: o.disc || 0,
+      image: o.img || '',
+      url: o.url || '',
+      category: o.cat || 'other',
+      crossCount: o.cross || 1,
+      pct: o.pct || 0,
+      score: o.score || 0,
+      hot: !!o.hot,
+      bundle: !!o.bundle,
+    };
+  });
+  delete data.cols;
+  return data;
+}
+
 async function loadFeed(silent = false) {
   const res = await fetch(`./data/feed.json?t=${Date.now()}`, { cache: 'no-store' });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
   if (!data || !Array.isArray(data.products)) throw new Error('데이터 형식 오류');
-  feed = data;
+  feed = expandFeed(data);
   productIndex = new Map(feed.products.map((p) => [p.id, p]));
   // 저장함·최근 본 상품 중 사라진 상품 정리
   state.saved = state.saved.filter((id) => productIndex.has(id));
@@ -120,7 +160,8 @@ function currentList() {
 /* ───────────── 공통 조각 ───────────── */
 
 function discHtml(p, cls = '') {
-  if (!p.discountRate || p.discountRate <= 0) return '';
+  // 정가(originalPrice)가 없으면 할인율을 띄우지 않는다 (근거 없는 할인율 방지)
+  if (!p.discountRate || p.discountRate <= 0 || !p.originalPrice || p.originalPrice <= p.price) return '';
   return `<span class="disc ${cls}">${Math.round(p.discountRate)}%</span>`;
 }
 
@@ -130,19 +171,21 @@ function toolsHtml(p) {
     + `<button class="tool-btn" type="button" data-share="${esc(p.id)}" aria-label="공유" title="공유">${ICO_SHARE}</button>`;
 }
 
-function thumbHtml(p, cls = '') {
+function thumbHtml(p, cls = '', eager = false) {
+  if (eager) return `<span class="thumb ${cls}"><img src="${esc(p.image)}" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer"><span class="thumb-fb" aria-hidden="true">오쇼</span></span>`;
   return `<span class="thumb ${cls}"><img data-src="${esc(p.image)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"><span class="thumb-fb" aria-hidden="true">오쇼</span></span>`;
 }
 
-function itemHtml(p, n) {
+function itemHtml(p, n, eager = false) {
   const meta = [];
   meta.push(`<span class="mall">${esc(p.siteName)}</span>`);
   if ((p.crossCount || 1) >= 2) meta.push(`<span class="cross">⚡ ${p.crossCount}곳 인기</span>`);
+  if (p.bundle) meta.push(`<span class="bundle-tag">기획전</span>`);
   if (p.brand) meta.push(`<span class="brand">${esc(p.brand)}</span>`);
   return `<article class="item">
     <a class="item-link" href="${esc(p.url)}" target="_blank" rel="noopener nofollow" data-open="${esc(p.id)}" aria-label="${esc(p.name)} 원문 열기">
       <span class="rank ${n <= 3 ? 'top' : ''}">${n}</span>
-      ${thumbHtml(p)}
+      ${thumbHtml(p, '', eager)}
       <span class="body">
         <span class="meta">${meta.join('')}</span>
         <span class="p-name">${esc(p.name)}</span>
@@ -156,17 +199,36 @@ function itemHtml(p, n) {
   </article>`;
 }
 
+// 1위 배지·칩 문구를 지금 정렬/필터와 맞춘다
+function heroBadgeText(cat) {
+  if (state.cross) return '교차 1위';
+  if (state.hot) return '지금 화제 1위';
+  if (state.sort === 'discount') return '할인 1위';
+  if (state.sort === 'popular') return '인기 1위';
+  const label = cat === 'all' ? '전체' : (CAT_LABEL[cat] || '전체');
+  return `${label} 1위`;
+}
+
+function heroFootHtml(p) {
+  if (state.sort === 'discount') {
+    const diff = p.originalPrice && p.originalPrice > p.price ? p.originalPrice - p.price : 0;
+    return diff ? `<span class="diff-chip">정가 대비 -${won(diff)}</span>` : '';
+  }
+  if (state.sort === 'score') return `<span class="score-chip">종합 ${Number(p.score).toFixed(1)}점</span>`;
+  return '';
+}
+
 function heroHtml(p, cat) {
-  const label = cat === 'all' ? '전체' : (CAT_LABEL[cat] || CAT_LABEL[p.category] || '전체');
   return `<section class="hero">
     <a class="hero-link" href="${esc(p.url)}" target="_blank" rel="noopener nofollow" data-open="${esc(p.id)}" aria-label="${esc(p.name)} 원문 열기">
       <div class="hero-top">
-        <span class="hero-badge">${esc(label)} 1위</span>
+        <span class="hero-badge">${esc(heroBadgeText(cat))}</span>
         <span class="mall">${esc(p.siteName)}</span>
         ${(p.crossCount || 1) >= 2 ? `<span class="cross">⚡ ${p.crossCount}곳 인기</span>` : ''}
+        ${p.bundle ? `<span class="bundle-tag">기획전</span>` : ''}
       </div>
       <div class="hero-body">
-        ${thumbHtml(p, 'hero-thumb')}
+        ${thumbHtml(p, 'hero-thumb', true)}
         <div class="hero-main">
           <div class="hero-brand">${esc(p.brand)}</div>
           <h3 class="hero-name">${esc(p.name)}</h3>
@@ -179,7 +241,7 @@ function heroHtml(p, cat) {
     </a>
     <div class="hero-foot">
       ${discHtml(p, 'big')}
-      <span class="score-chip">종합 ${Number(p.score).toFixed(1)}점</span>
+      ${heroFootHtml(p)}
       <div class="hero-tools">${toolsHtml(p)}</div>
     </div>
   </section>`;
@@ -215,7 +277,7 @@ function emptyHtml() {
 
 const cardPool = new Map(); // id → article.item (정렬·필터를 바꿔도 같은 카드 노드를 재사용 → 이미지 재요청 0)
 
-// 썸네일은 화면 근처(±320px)에 들어올 때만 불러온다 — 한 번에 수십 장을 동시에 받지 않아 가볍다
+// 썸네일은 화면 근처(±600px)에 들어올 때 미리 불러온다 — 첫 화면 20개는 eager, 나머지는 선로드로 회색 빈 박스 최소화
 const thumbObserver = ('IntersectionObserver' in window) ? new IntersectionObserver((entries) => {
   for (const entry of entries) {
     if (!entry.isIntersecting) continue;
@@ -223,7 +285,7 @@ const thumbObserver = ('IntersectionObserver' in window) ? new IntersectionObser
     thumbObserver.unobserve(img);
     if (img.dataset.src) { img.src = img.dataset.src; delete img.dataset.src; }
   }
-}, { rootMargin: '320px 0px' }) : null;
+}, { rootMargin: '600px 0px' }) : null;
 
 function wireThumbImg(img) {
   const mark = () => img.parentElement && img.parentElement.classList.add('is-broken');
@@ -246,11 +308,11 @@ function syncItemChrome(el, p, n) {
   });
 }
 
-function itemEl(p, n) {
+function itemEl(p, n, eager = false) {
   let el = cardPool.get(p.id);
   if (!el) {
     const tpl = document.createElement('template');
-    tpl.innerHTML = itemHtml(p, n).trim();
+    tpl.innerHTML = itemHtml(p, n, eager).trim();
     el = tpl.content.firstElementChild;
     $$('.thumb img', el).forEach(wireThumbImg);
     cardPool.set(p.id, el);
@@ -279,7 +341,8 @@ function renderFeed() {
   if (shown.length > 1) {
     const listEl = $('#list', feedEl);
     const frag = document.createDocumentFragment();
-    for (let i = 1; i < shown.length; i++) frag.appendChild(itemEl(shown[i], i + 1));
+    // 첫 화면 20개(히어로 1 + 그리드 19)는 loading="eager"로 즉시 로드
+    for (let i = 1; i < shown.length; i++) frag.appendChild(itemEl(shown[i], i + 1, i < EAGER_COUNT));
     listEl.appendChild(frag);
   }
 }
@@ -322,13 +385,13 @@ function renderSettings() {
   const feedEl = $('#feed');
   const s = feed;
   const t = s.totals || {};
-  const w = s.weights || { pct: 0.62, discount: 0.18, review: 0.1, cross: 0.1 };
+  const w = WEIGHTS;
   const pct = (v) => `${Math.round(v * 100)}%`;
   const srcRows = s.sites.map((site) => {
     const cls = !site.ok ? 'off' : (site.stale ? 'stale' : '');
-    const badge = !site.ok ? '실패' : (site.stale ? '직전 데이터' : '정상');
-    return `<div class="src-row"><span class="src-dot ${cls}" aria-hidden="true"></span><span class="src-name">${esc(site.name)}</span><span class="src-count">${Number(site.count || 0).toLocaleString()}개</span><span class="src-ms">${site.ms ? Number(site.ms).toLocaleString() + 'ms' : ''}</span><span class="src-ms" style="width:62px;color:${site.ok && !site.stale ? 'var(--mute)' : 'var(--bad)'}">${badge}</span></div>`
-      + (site.error ? `<div class="src-err">${esc(site.error)}</div>` : '');
+    const stateTxt = !site.ok ? '확인 실패' : (site.stale ? '직전 목록 유지' : '방금 확인 · 정상');
+    return `<div class="src-row"><span class="src-dot ${cls}" aria-hidden="true"></span><span class="src-name">${esc(site.name)}</span><span class="src-count">${Number(site.count || 0).toLocaleString()}개</span><span class="src-state" style="color:${site.ok && !site.stale ? 'var(--mute)' : 'var(--bad)'}">${stateTxt}</span></div>`
+      + (site.error ? `<div class="src-err">잠시 연결하지 못했어요. 이전에 확인한 목록을 보여 드려요.</div>` : '');
   }).join('');
   const themeBtn = (id, label) => `<button class="seg-btn ${state.themePref === id ? 'is-on' : ''}" type="button" data-theme-opt="${id}" aria-pressed="${state.themePref === id}">${label}</button>`;
 
@@ -344,21 +407,21 @@ function renderSettings() {
     </section>
 
     <section class="set-sec">
-      <h3 class="set-h">종합 순위 기준 <span class="set-h-sub">공정 점수 0~100</span></h3>
+      <h3 class="set-h">종합 순위 기준 <span class="set-h-sub">100점 만점</span></h3>
       <ul class="weight-list">
-        <li><span>몰별 순위 백분위 (1위=만점)</span><b>${pct(w.pct)}</b></li>
-        <li><span>할인율 (50% 이상 만점)</span><b>${pct(w.discount)}</b></li>
-        <li><span>리뷰·평점 (있는 몰만 반영)</span><b>${pct(w.review)}</b></li>
-        <li><span>여러 곳 동시 인기 (2곳 0.5 · 3곳+ 1.0)</span><b>${pct(w.cross)}</b></li>
+        <li><span>인기 순위 (그 몰에서의 순위)</span><b>${pct(w.pct)}</b></li>
+        <li><span>할인율</span><b>${pct(w.discount)}</b></li>
+        <li><span>리뷰·평점 (있는 몰만)</span><b>${pct(w.review)}</b></li>
+        <li><span>여러 몰 동시 인기</span><b>${pct(w.cross)}</b></li>
       </ul>
-      <p class="set-note" style="margin-top:10px">${esc(s.guide || '')}. 몰마다 규모가 달라서 절대 순위가 아니라 <strong>몰 안에서의 순위 백분위</strong>로 비교하고, 리뷰 정보가 없는 몰은 그 항목을 빼고 나머지로 다시 계산해요.</p>
-      <p class="set-note" style="margin-top:8px"><strong>인기순</strong> = 몰 안 순위 백분위 높은 순 · <strong>할인순</strong> = 할인율 높은 순 · <strong>지금 화제</strong> = 여러 곳 동시 인기이거나 할인 40% 이상(또는 3위 안 + 20% 이상) · <strong>N곳 인기</strong> = 같은 상품이 2곳 이상 랭킹에 오른 것.</p>
+      <p class="set-note" style="margin-top:10px">${esc(GUIDE)}로 100점 만점을 매겨요. 몰마다 규모가 달라서 절대 순위 대신 <strong>그 몰 안에서의 인기 순위</strong>로 비교하고, 리뷰 정보가 없는 몰은 그 항목을 빼고 나머지로 다시 계산해요.</p>
+      <p class="set-note" style="margin-top:8px"><strong>인기순</strong> = 몰 안 인기 순위가 높은 순 · <strong>할인순</strong> = 할인율 높은 순(연합전·기획전처럼 묶음 상품은 뒤로) · <strong>지금 화제</strong> = 여러 곳 동시 인기이거나 할인 40% 이상(또는 3위 안 + 20% 이상) · <strong>N곳 인기</strong> = 같은 상품이 2곳 이상 랭킹에 오른 것.</p>
     </section>
 
     <section class="set-sec">
       <h3 class="set-h">데이터 출처 <span class="set-h-sub">${t.sitesOk ?? 0}/${t.sitesTotal ?? s.sites.length}곳 정상 · ${esc(kstHM(s.generatedAtMs))} 갱신 · ${esc(relTime(s.generatedAtMs))}</span></h3>
       <div class="src-list">${srcRows}</div>
-      <p class="set-note" style="margin-top:10px">상품 ${Number(t.products || 0).toLocaleString()}개 · 샘플 카드 ${Number(t.sample || 0)}개 · 60분마다 자동 수집(매시 17분). 수집에 실패한 몰은 직전 정상 목록을 유지하거나 숨겨요.</p>
+      <p class="set-note" style="margin-top:10px">상품 ${Number(t.products || 0).toLocaleString()}개 · 약 1시간마다 자동 갱신 · 확인에 실패한 몰은 직전 정상 목록을 유지하거나 숨겨요.</p>
     </section>
 
     <section class="set-sec">
@@ -371,7 +434,7 @@ function renderSettings() {
       </div>
     </section>
 
-    <p class="foot-note">오늘의쇼핑 v${esc(s.version)} · 수집 ${esc(kstHM(s.generatedAtMs))} (${esc(relTime(s.generatedAtMs))}) · 저장함과 최근 본 상품은 이 기기에만 저장돼요.</p>
+    <p class="foot-note">오늘의쇼핑 v${esc(s.version)} · ${esc(kstHM(s.generatedAtMs))} 갱신 (${esc(relTime(s.generatedAtMs))}) · 저장함과 최근 본 상품은 이 기기에만 저장돼요.</p>
   </div>`;
 }
 
@@ -387,11 +450,11 @@ function updateHeaderStats() {
   const total = Number(t.products || 0).toLocaleString();
   // 모바일은 한 줄에 꼭 맞게 짧게 (예: "999건 · 14곳 · 08:32"), 데스크톱은 자세히
   const parts = wide
-    ? [`${total}개 상품`, `${t.sitesOk ?? 0}곳`, `${kstHM(feed.generatedAtMs)} 갱신`, '60분마다']
+    ? [`${total}개 상품`, `${t.sitesOk ?? 0}곳`, `${kstHM(feed.generatedAtMs)} 갱신`, '약 1시간마다']
     : [`${total}건`, `${t.sitesOk ?? 0}곳`, kstHM(feed.generatedAtMs)];
   if (stale) parts.push('이전 목록');
   statLine.textContent = parts.join(' · ');
-  statLine.title = `${kstHM(feed.generatedAtMs)} 갱신 · ${relTime(feed.generatedAtMs)} · 60분마다 자동 · ${t.sitesOk ?? 0}/${t.sitesTotal ?? 0}곳 정상`;
+  statLine.title = `${kstHM(feed.generatedAtMs)} 갱신 · ${relTime(feed.generatedAtMs)} · 약 1시간마다 자동 갱신 · ${t.sitesOk ?? 0}/${t.sitesTotal ?? 0}곳 정상`;
   liveDot.classList.toggle('is-stale', stale);
 
   const savedBadge = $('#savedBadge');
@@ -446,7 +509,14 @@ function renderChips() {
 const VIEW_INDEX = { rank: 0, beauty: 1, saved: 2, settings: 3 };
 
 function setView(view) {
+  const changed = state.view !== view;
   state.view = view;
+  // 다른 탭으로 옮기면 이전 탭의 필터(품목·쇼핑몰·화제·N곳)가 남아 있지 않게 초기화하고 알린다
+  if (changed && (state.category !== 'all' || state.malls.length || state.hot || state.cross)) {
+    state.category = 'all'; state.malls = []; state.hot = false; state.cross = false;
+    lsSet(LS.malls, state.malls);
+    toast('탭을 옮겨 필터를 초기화했어요');
+  }
   $$('#tabbar .tab').forEach((t) => {
     const on = t.dataset.tab === view;
     t.classList.toggle('is-active', on);
@@ -731,8 +801,8 @@ function boot() {
   syncChips();
   bindEvents();
 
-  $('#guideLine').textContent = '종합 = 순위 백분위 62% + 할인율 18% + 리뷰 10% + 동시 인기 10%';
-  $('#guideLine').title = '종합 = 몰별 순위 백분위 62% + 할인율 18% + 리뷰·평점 10% + 여러 곳 동시 인기 10% · 인기순 = 몰 안 순위 백분위 · 할인순 = 할인율';
+  $('#guideLine').textContent = '종합 = 인기 순위 62% + 할인율 18% + 리뷰 10% + 동시 인기 10%';
+  $('#guideLine').title = `${GUIDE} · 인기순 = 몰 안 인기 순위 · 할인순 = 할인율(묶음 상품 뒤로) · N곳 인기 = 여러 몰 동시 인기`;
 
   loadFeed()
     .then(() => { renderChips(); setView('rank'); onScroll(); })

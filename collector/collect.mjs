@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classify, visibleCategories } from './classify.mjs';
-import { markCross, computeScores, GUIDE, WEIGHTS } from './ranking.mjs';
+import { markCross, computeScores, dedupeProducts, isBundleName, GUIDE, WEIGHTS } from './ranking.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_OUT = path.resolve(__dirname, '../app/data/feed.json');
@@ -647,21 +647,58 @@ function kstIso(d = new Date()) {
   return t.toISOString().replace(/\.\d+Z$/, '+09:00');
 }
 
+/* ───────────── 브랜드 추출 · 피드 정리 ───────────── */
+
+/** 정가·할인율 정규화 — 정가가 없으면 할인율 0 (화면에 할인율을 띄우지 않게) */
+export function normalizeDiscount(price, originalPrice, discountRate) {
+  const orig = Number(originalPrice) > Number(price) ? Math.round(Number(originalPrice)) : null;
+  if (!orig) return { originalPrice: null, discountRate: 0 };
+  let rate = Number(discountRate) || Math.round((1 - Number(price) / orig) * 100);
+  if (rate < 1) rate = 0;
+  if (rate > 99) rate = 99;
+  return { originalPrice: orig, discountRate: rate };
+}
+
+/** 상품명 앞 [브랜드]가 있고 brand 필드가 비었을 때만 안전하게 뽑는다 (기획·가격·옵션 문구는 제외) */
+const BRAND_SKIP_RE = /(단독|세일|특가|최초|최저|기획|정품|공식|한정|신상|리오더|베스트|추천|런칭|쿠폰|무료|당일|예약|핫|hot|best|new|sale|md|ssg|이마트|냉동|냉장|상온|당도|특등급|햅쌀|수산|축산|농산|가공|간편|프리미엄|프리|도착|보장|역대|1위|행사|할인|신규|출시|오늘|지금|최대|연합전|모음전|컬래버|크리스마스|새해|신년|겨울|가을|봄|여름|시즌오프|정가|set|pack|증정|사은|선물|기프트|상품권|교환권|와인|맥주|생수|음료|과일|채소|정육|국산|수입|즉석|조리|리필|벌크|묶음|세트|실속|초특가|미친)/i;
+export function extractBrandFromName(name) {
+  const m = String(name || '').match(/^\s*\[([^\[\]]{1,20})\]\s*/);
+  if (!m) return null;
+  const cand = m[1].trim();
+  if (cand.length < 2 || cand.length > 16) return null;
+  if (/\s/.test(cand)) return null;
+  if (/[^가-힣A-Za-z0-9&'.\-]/.test(cand)) return null;   // %, ,, /, + 등 포함 시 기획 문구
+  if (!/^[가-힣A-Za-z]/.test(cand)) return null;
+  if (BRAND_SKIP_RE.test(cand)) return null;
+  return cand;
+}
+
 function toFeedProduct(site, raw, siteTotal) {
+  let name = String(raw.name || '').trim();
+  let brand = raw.brand || '';
+  if (!brand) {
+    const b = extractBrandFromName(name);
+    if (b) {
+      const stripped = name.replace(/^\s*\[[^\[\]]{1,20}\]\s*/, '').trim();
+      if (stripped) { brand = b; name = stripped; }
+    }
+  }
+  // 정가(originalPrice)가 없으면 할인율은 신뢰할 수 없다 → 0으로 두고 화면에도 띄우지 않는다
+  const { originalPrice, discountRate } = normalizeDiscount(raw.price, raw.originalPrice, raw.discountRate);
   const p = {
     id: `${site.id}:${raw.id}`,
     site: site.id,
     siteName: site.name,
     rank: raw.rank,
     siteTotal,
-    brand: raw.brand || '',
-    name: raw.name,
+    brand,
+    name,
     price: raw.price,
-    originalPrice: raw.originalPrice || null,
-    discountRate: raw.discountRate || 0,
+    originalPrice,
+    discountRate,
     image: raw.image || '',
     url: raw.url || '',
-    category: classify({ name: raw.name, brand: raw.brand, siteCategory: raw.siteCategory, site: site.id }),
+    category: classify({ name, brand, siteCategory: raw.siteCategory, site: site.id }),
     reviewCount: typeof raw.reviewCount === 'number' ? raw.reviewCount : null,
     rating: typeof raw.rating === 'number' ? raw.rating : null,
     crossCount: 1,
@@ -669,6 +706,7 @@ function toFeedProduct(site, raw, siteTotal) {
     pct: 0,
     score: 0,
     hot: false,
+    bundle: isBundleName(name),
   };
   return p;
 }
@@ -715,7 +753,7 @@ export async function collect({ only = null, prevFeed = null, log = console.log 
     if (siteIdx < SITES.length) await sleep(DELAY_MS);
   }
 
-  // 중복 제거(같은 몰·같은 상품 id)
+  // 중복 제거 ① 같은 몰·같은 상품 id ② 같은 URL · 같은 몰 옵션/색상 중복
   const uniq = [];
   const seen = new Set();
   for (const p of products) {
@@ -723,23 +761,24 @@ export async function collect({ only = null, prevFeed = null, log = console.log 
     seen.add(p.id);
     uniq.push(p);
   }
+  const deduped = dedupeProducts(uniq);
+  const dupRemoved = uniq.length - deduped.length;
+  if (dupRemoved > 0) log(`  · 중복 정리 ${dupRemoved}건 제거 (${uniq.length} → ${deduped.length})`);
 
-  markCross(uniq);
-  computeScores(uniq);
-  uniq.sort((a, b) => b.score - a.score || b.pct - a.pct || String(a.id).localeCompare(String(b.id)));
+  markCross(deduped);
+  computeScores(deduped);
+  deduped.sort((a, b) => b.score - a.score || b.pct - a.pct || String(a.id).localeCompare(String(b.id)));
 
-  const categories = visibleCategories(uniq);
+  const categories = visibleCategories(deduped);
   const okSites = siteReports.filter((s) => s.ok).length;
   const failSites = siteReports.length - okSites;
   const feed = {
     app: '오늘의쇼핑',
-    version: '1.0.0',
+    version: '1.1.0',
     generatedAt: kstIso(),
     generatedAtMs: Date.now(),
-    guide: GUIDE,
-    weights: WEIGHTS,
     totals: {
-      products: uniq.length,
+      products: deduped.length,
       sitesTotal: siteReports.length,
       sitesOk: okSites,
       sitesFail: failSites,
@@ -747,13 +786,78 @@ export async function collect({ only = null, prevFeed = null, log = console.log 
     },
     categories,
     sites: siteReports,
-    products: uniq,
+    products: deduped,
   };
 
-  const sampleLeft = uniq.filter((p) => p.sample === true || String(p.id).startsWith('sample')).length;
+  const sampleLeft = deduped.filter((p) => p.sample === true || String(p.id).startsWith('sample')).length;
   feed.totals.sample = sampleLeft;
-  log(`총 ${uniq.length}건 · ${okSites}/${siteReports.length}곳 성공 · ${((Date.now() - startedAt) / 1000).toFixed(1)}초 · 샘플 ${sampleLeft}건`);
+  log(`총 ${deduped.length}건 · ${okSites}/${siteReports.length}곳 성공 · ${((Date.now() - startedAt) / 1000).toFixed(1)}초 · 샘플 ${sampleLeft}건`);
   return feed;
+}
+
+/* ───────────── 피드 저장 형식 (v1.1: 가벼운 열 기반 JSON) ───────────── */
+
+// 상품 1건을 배열 한 줄로 — 키 이름 반복을 없애 feed.json을 500KB → 260KB대로 줄인다.
+export const FEED_COLS = ['id', 'site', 'brand', 'name', 'price', 'orig', 'disc', 'img', 'url', 'cat', 'cross', 'pct', 'score', 'hot', 'bundle'];
+
+export function encodeFeed(feed) {
+  const siteIdx = new Map((feed.sites || []).map((s, i) => [s.id, i]));
+  const rows = (feed.products || []).map((p) => {
+    const prefix = `${p.site}:`;
+    const rawId = String(p.id || '').startsWith(prefix) ? String(p.id).slice(prefix.length) : String(p.id || '');
+    return [
+      rawId,
+      siteIdx.has(p.site) ? siteIdx.get(p.site) : p.site,
+      p.brand || '',
+      p.name,
+      p.price,
+      p.originalPrice || 0,
+      p.discountRate || 0,
+      p.image || '',
+      p.url || '',
+      p.category || 'other',
+      p.crossCount || 1,
+      p.pct || 0,
+      p.score || 0,
+      p.hot ? 1 : 0,
+      p.bundle ? 1 : 0,
+    ];
+  });
+  const { guide, weights, ...rest } = feed;
+  return { ...rest, cols: FEED_COLS, products: rows };
+}
+
+export function decodeFeed(data) {
+  if (!data || !Array.isArray(data.cols) || !Array.isArray(data.products)) return data;
+  if (!data.products.length || !Array.isArray(data.products[0])) return data; // 이미 객체 배열
+  const sites = data.sites || [];
+  const products = data.products.map((r) => {
+    const o = {};
+    data.cols.forEach((c, i) => { o[c] = r[i]; });
+    const s = typeof o.site === 'number' ? sites[o.site] : null;
+    const siteId = s ? s.id : String(o.site);
+    return {
+      id: `${siteId}:${o.id}`,
+      site: siteId,
+      siteName: s ? s.name : siteId,
+      brand: o.brand || '',
+      name: o.name,
+      price: o.price,
+      originalPrice: o.orig || null,
+      discountRate: o.disc || 0,
+      image: o.img || '',
+      url: o.url || '',
+      category: o.cat || 'other',
+      crossCount: o.cross || 1,
+      crossSites: [],
+      pct: o.pct ?? 0,
+      score: o.score ?? 0,
+      hot: !!o.hot,
+      bundle: !!o.bundle,
+    };
+  });
+  const { cols, ...rest } = data;
+  return { ...rest, products };
 }
 
 /* ───────────── CLI ───────────── */
@@ -771,7 +875,7 @@ if (isMain) {
 
   let prevFeed = null;
   if (fs.existsSync(out)) {
-    try { prevFeed = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { prevFeed = null; }
+    try { prevFeed = decodeFeed(JSON.parse(fs.readFileSync(out, 'utf8'))); } catch { prevFeed = null; }
   }
 
   console.log(`오늘의쇼핑 수집 시작 ${kstIso()}${only ? ` (일부: ${only.join(', ')})` : ' (14곳 전부)'}`);
@@ -779,7 +883,7 @@ if (isMain) {
   for (const c of feed.categories) console.log(`  · ${c.label.padEnd(4)} ${c.count}`);
   if (!dry) {
     fs.mkdirSync(path.dirname(out), { recursive: true });
-    fs.writeFileSync(out, JSON.stringify(feed));
+    fs.writeFileSync(out, JSON.stringify(encodeFeed(feed)));
     console.log(`저장: ${out} (${fs.statSync(out).size.toLocaleString()} bytes)`);
   } else {
     console.log('--dry: 파일 저장 생략');
