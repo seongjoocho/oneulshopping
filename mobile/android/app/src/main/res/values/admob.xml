@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- npm run build 가 app.config.json 의 admob.android.appId 값으로 덮어씁니다. 직접 수정하지 마세요.
+     지금 값은 Android AdMob ID 발급 전까지 쓰는 Google 공식 테스트 앱 ID(PLACEHOLDER)입니다.
+     실제 Android ID 3개(appId·bannerId·nativeId)를 mobile/app.config.json > admob.android 에 넣고
+     npm run sync:android 를 실행하면 실제 앱 ID 로 바뀝니다. (iOS ID 를 여기에 넣지 마세요) -->
+<resources>
+    <string name="admob_app_id" translatable="false">ca-app-pub-3940256099942544~3347511713</string>
+</resources>

@@ -6,7 +6,11 @@
   "linkMode": "inapp",
   "admob": {
     "useTestAds": false,
-    "android": {},
+    "android": {
+      "appId": "",
+      "bannerId": "",
+      "nativeId": ""
+    },
     "ios": {
       "appId": "ca-app-pub-6790577552144462~3677375067",
       "bannerId": "ca-app-pub-6790577552144462/7118247425",

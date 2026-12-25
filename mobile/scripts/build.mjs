@@ -45,8 +45,10 @@ patch(join(WWW_DIR, 'index.html'), [
   [/<\/head>/, '  <link rel="stylesheet" href="./native/native.css">\n  <script src="./native/native.js"></script>\n</head>'],
 ]);
 
-/* 4) 네이티브 프로젝트 반영 (Android 는 아직 패키징하지 않음 — android/ 폴더가 생기면 아래 admob.xml 도 갱신)
-   ID 가 비어 있는 보류 플랫폼(ads[platform] === null)은 기존 값을 건드리지 않습니다. */
+/* 4) 네이티브 프로젝트 반영 (Android 버전은 app/build.gradle 이 app.config.json 을 직접 읽고,
+      Admob 앱 ID 는 아래 admob.xml 을 갱신합니다)
+   ID 가 비어 있는 보류 플랫폼(ads[platform] === null)은 기존 값을 건드리지 않습니다.
+   (Android 보류 중에는 admob.xml 의 Google 테스트 앱 ID PLACEHOLDER 가 그대로 남습니다) */
 const androidIds = join(MOBILE_DIR, 'android', 'app', 'src', 'main', 'res', 'values', 'admob.xml');
 if (existsSync(androidIds) && cfg.ads.android) {
   patch(androidIds, [[/(name="admob_app_id"[^>]*>)[^<]*/, `$1${cfg.ads.android.appId}`]]);

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { TEST_ADS, loadConfig, resolveConfig } from '../scripts/config.mjs';
+import { MOBILE_DIR, TEST_ADS, loadConfig, resolveConfig } from '../scripts/config.mjs';
 import { FEED_CACHE_KEY, createFeedLoader, isFeedUrl } from '../src/feed.js';
 
 /* 오늘의쇼핑 feed.json 은 { cols, products: [[...]], generatedAtMs } 열 기반 형식입니다. */
@@ -72,6 +74,53 @@ test('테스트 광고 모드는 Google 데모 ID 사용', () => {
   const cfg = resolveConfig(raw);
   assert.deepEqual(cfg.ads, TEST_ADS);
   assert.deepEqual(cfg.pending, []);
+});
+
+/* ── Android 패키징 (com.oneulshopping.app) ───────────────────── */
+function androidFiles(dir = join(MOBILE_DIR, 'android'), out = []) {
+  const skip = new Set(['build', '.gradle', 'node_modules', 'capacitor-cordova-android-plugins']);
+  for (const name of readdirSync(dir)) {
+    if (skip.has(name)) continue;
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) androidFiles(p, out);
+    else if (/\.(xml|gradle|properties|java|json|txt|md|example)$/.test(name) || name === '.gitignore') out.push(p);
+  }
+  return out;
+}
+
+test('Android 프로젝트: 패키지명·버전( app.config.json )·AdMob 메타데이터 연결', () => {
+  const gradle = readFileSync(join(MOBILE_DIR, 'android', 'app', 'build.gradle'), 'utf8');
+  assert.match(gradle, /namespace = "com\.oneulshopping\.app"/);
+  assert.match(gradle, /applicationId "com\.oneulshopping\.app"/);
+  assert.match(gradle, /appConfig\.version\.build/);
+  assert.match(gradle, /appConfig\.version\.name/);
+  assert.match(gradle, /keystore\.properties/);
+
+  const manifest = readFileSync(join(MOBILE_DIR, 'android', 'app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
+  assert.match(manifest, /com\.google\.android\.gms\.ads\.APPLICATION_ID/);
+  assert.match(manifest, /@string\/admob_app_id/);
+  assert.match(manifest, /android:usesCleartextTraffic="false"/);
+
+  const strings = readFileSync(join(MOBILE_DIR, 'android', 'app', 'src', 'main', 'res', 'values', 'strings.xml'), 'utf8');
+  assert.match(strings, /<string name="app_name">오늘의쇼핑<\/string>/);
+  assert.match(strings, /<string name="package_name">com\.oneulshopping\.app<\/string>/);
+});
+
+test('Android AdMob 자리: 보류 중에는 Google 공식 테스트 앱 ID PLACEHOLDER, iOS ID 가 Android 에 새어 나가지 않음', () => {
+  const admobXml = readFileSync(join(MOBILE_DIR, 'android', 'app', 'src', 'main', 'res', 'values', 'admob.xml'), 'utf8');
+  // app.config.json admob.android 가 비어 있는 동안(보류)은 Google 공식 Android 테스트 앱 ID 가 자리를 지킨다
+  const cfg = resolveConfig(loadConfig());
+  assert.equal(cfg.ads.android, null);
+  assert.ok(admobXml.includes(TEST_ADS.android.appId), 'admob.xml 에 Google 테스트 앱 ID PLACEHOLDER 가 있어야 합니다');
+
+  // iOS AdMob ID 3개는 Android 소스 어디에도 들어가면 안 된다
+  const ios = loadConfig().admob.ios;
+  for (const f of androidFiles()) {
+    const text = readFileSync(f, 'utf8');
+    for (const id of [ios.appId, ios.bannerId, ios.nativeId]) {
+      assert.ok(!text.includes(id), `${f} 에 iOS AdMob ID 가 들어 있습니다: ${id}`);
+    }
+  }
 });
 
 test('실제 광고 모드: 통째로 빈 플랫폼은 보류(pending)로 두고, 부분 입력·테스트 ID·형식 오류는 거부', () => {

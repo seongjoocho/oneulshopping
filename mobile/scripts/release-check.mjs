@@ -1,5 +1,5 @@
-/* 스토어 제출 직전에 실행: 테스트 광고 ID 나 미입력 연락처가 남아 있으면 실패합니다.
-   오늘의쇼핑은 이번 패키지가 iOS 전용이라 iOS AdMob ID 만 필수로 확인합니다. (Android 는 추후 발급 시 app.config.json 에 입력) */
+/* 스토어 제출 직전에 실행: 테스트 광고 ID 나 미입력 연락처, 미입력 플랫폼 ID 가 남아 있으면 실패합니다.
+   오늘의쇼핑은 iOS · Android 모두 패키징되어 있어 두 플랫폼의 실제 AdMob ID 가 모두 채워져야 통과합니다. */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MOBILE_DIR, loadConfig, resolveConfig } from './config.mjs';
@@ -8,11 +8,9 @@ const problems = [];
 try {
   const cfg = resolveConfig(loadConfig());
   if (cfg.useTestAds) problems.push('app.config.json: admob.useTestAds 가 true 입니다 (실제 ID 입력 후 false 로 변경).');
-  if (!cfg.ads.ios) {
-    problems.push('app.config.json: admob.ios ID 가 모두 비어 있습니다 (iOS 앱 ID·배너·네이티브 광고 단위 발급 후 입력).');
-  }
-  if (cfg.pending.includes('android')) {
-    console.log('참고: admob.android ID 는 아직 비어 있습니다 (Android 패키징 전까지 보류).');
+  for (const platform of cfg.pending) {
+    const label = platform === 'ios' ? 'iOS' : 'Android';
+    problems.push(`app.config.json: admob.${platform} ID 가 모두 비어 있습니다 (${label} 앱 ID·배너·네이티브 광고 단위 발급 후 입력).`);
   }
 } catch (err) {
   problems.push(err.message);

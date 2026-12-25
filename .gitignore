@@ -12,6 +12,8 @@ desktop.ini
 .idea/
 .vscode/
 *.swp
+__pycache__/
+*.pyc
 
 # 로컬 미리보기 캡처
 tools/*.png
@@ -26,9 +28,10 @@ downloads/
 *.key
 collector/*.local.*
 
-# GitHub App(Pickle)은 workflows 파일을 쓸 수 없어 — 성주님이 GitHub 웹에서 1회 추가 (.github/workflows/collect.yml · ios-release.yml)
+# GitHub App(Pickle)은 workflows 파일을 쓸 수 없어 — 성주님이 GitHub 웹에서 1회 추가 (.github/workflows/collect.yml · ios-release.yml · android-release.yml)
 .github/workflows/collect.yml
 .github/workflows/ios-release.yml
+.github/workflows/android-release.yml
 
 # 모바일 빌드 산출물
 mobile/node_modules/
