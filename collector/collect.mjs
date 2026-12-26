@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// 오늘의쇼핑(오쇼) — 21곳 통합 수집기 v1.3.1 (14곳 + 신규 7곳: EQL·GS샵·신세계라이브쇼핑·뉴발란스·코오롱몰·폴더·옥션)
+// 오늘의쇼핑(오쇼) — 22곳 통합 수집기 v1.4 (14곳 + v1.3.1 신규 7곳: EQL·GS샵·신세계라이브쇼핑·뉴발란스·코오롱몰·폴더·옥션 + 지그재그)
 // Node 18+ 무의존성 · 순차 수집(요청 사이 1.2초 딜레이) · 사이트별 25초 타임아웃 · 1회 시도
 // 사용법:
-//   node collector/collect.mjs                    → 21곳 전부 수집 → app/data/feed.json
+//   node collector/collect.mjs                    → 22곳 전부 수집 → app/data/feed.json
 //   node collector/collect.mjs --only=musinsa,ssg → 일부 몰만 다시 수집(나머지는 직전 feed.json 유지)
 //   node collector/collect.mjs --out=/tmp/x.json  → 출력 경로 변경
 //   node collector/collect.mjs --dry             → 파일 쓰지 않고 콘솔 요약만
@@ -793,9 +793,191 @@ export function parseAuction(html) {
   return out;
 }
 
-/* ───────────── 사이트 정의 (21곳) ───────────── */
+/* ───────────── v1.4 신규 1곳: 지그재그 (한국 IP 전용 · Next.js 페이지 안 CnvProductCard JSON) ───────────── */
 
-const NEW_MALL_CAP = 100; // 신규 7곳은 몰당 상위 100건까지만 — feed.json 경량 유지
+const pickFirst = (...vals) => {
+  for (const v of vals) if (v !== undefined && v !== null && v !== '') return v;
+  return null;
+};
+
+/**
+ * 지그재그 — https://zigzag.kr/categories/-1 (2026-12-26 실측 211,819B+ · __NEXT_DATA__ 안 apolloState)
+ *   "product_id":"171834823",
+ *   "product":{"title":"…","image":{"normal":"https://cf.product-image.s.zigzag.kr/…","dark":null,"size":{"width":400,"height":400,"ratio":null}},"color_option_list":null},
+ *   "price":{"__typename":"CnvProductCardPrice","final_price":19430,"final_price_discount_rate":35,"max_price":29900,"final_price_suffix":""},
+ *   "review":{"__typename":"CnvProductCardReview","count":"3,559","score":4.9},
+ *   "badge":{…}, "shop":{"name":"스파오"} …
+ * 같은 JSON 이 Next.js RSC flight 처럼 \" 로 이스케이프돼 있어도 파싱한다.
+ * CloudFront 가 HTTP 200 · 0B 만 돌려주면(해외 IP 등) 빈 문자열 → [] (수집기가 건너뛰고 직전 목록 유지).
+ */
+export function parseZigzag(text) {
+  const src = String(text || '');
+  if (src.length < 200) return [];
+  let items = extractZigzagCards(src);
+  if (!items.length && src.includes('\\"')) items = extractZigzagCards(src.replace(/\\"/g, '"'));
+  return items;
+}
+
+/** 파싱 결과가 0건일 때 원인을 좁히는 진단 카운트 (수집 로그·오류 메시지용) */
+export function zigzagDiagnostics(text) {
+  const s = String(text || '');
+  const count = (re) => (s.match(re) || []).length;
+  return {
+    bytes: Number(Buffer.byteLength(s, 'utf8')),
+    cardPrice: count(/CnvProductCardPrice/g),
+    finalPrice: count(/"final_price"\s*:/g),
+    productId: count(/"product_id"\s*:/g),
+    escaped: /\\"(?:final_price|CnvProductCardPrice)\\"/.test(s),
+  };
+}
+
+/** JSON 문자열 → 지그재그 상품 카드 필드 (CnvProductCard · 다른 모양이면 이름이 비슷한 필드로 폴백) */
+function zigzagItemFromObject(o) {
+  if (!o || typeof o !== 'object') return null;
+  const c = (o.product_card && typeof o.product_card === 'object') ? o.product_card : o;
+  const prod = (c.product && typeof c.product === 'object') ? c.product : {};
+  const priceObj = (c.price && typeof c.price === 'object') ? c.price : {};
+  const reviewObj = (c.review && typeof c.review === 'object') ? c.review : {};
+  const shopObj = (c.shop && typeof c.shop === 'object') ? c.shop : {};
+  const imgObj = (prod.image && typeof prod.image === 'object') ? prod.image : null;
+  const badgeBrand = c.badge && Array.isArray(c.badge.brand_name_badge_list)
+    ? (c.badge.brand_name_badge_list[0]?.text?.text ?? null) : null;
+
+  const id = pickFirst(c.product_id, c.catalog_product_id, c.productId, c.catalogProductId, prod.product_id, prod.id, c.id);
+  const name = pickFirst(prod.title, c.title, c.name, c.product_name, c.productName, prod.name);
+  const price = toNum(pickFirst(
+    priceObj.final_price, priceObj.finalPrice, priceObj.sale_price, priceObj.salePrice, priceObj.price,
+    c.final_price, c.sale_price, c.display_price, typeof c.price === 'number' ? c.price : null,
+  ));
+  if (id === null || !name || !(price > 0)) return null;
+  const orig = toNum(pickFirst(
+    priceObj.max_price, priceObj.maxPrice, priceObj.original_price, priceObj.origin_price, priceObj.consumer_price,
+    c.max_price, c.original_price, c.consumer_price,
+  ));
+  const rate = pickFirst(priceObj.final_price_discount_rate, priceObj.discount_rate, priceObj.discountRate,
+    c.final_price_discount_rate, c.discount_rate, c.discountRate);
+  const image = pickFirst(
+    imgObj?.normal, imgObj?.dark,
+    typeof prod.image === 'string' ? prod.image : null,
+    typeof c.image === 'string' ? c.image : null,
+    c.image?.normal, c.image?.dark,
+    c.image_url, c.imageUrl, c.thumbnail_url,
+  );
+  const reviewCountRaw = pickFirst(reviewObj.count, c.review_count, c.reviewCount);
+  const scoreRaw = pickFirst(reviewObj.score, c.review_score, c.reviewScore, c.rating);
+  const urlRaw = pickFirst(c.product_url, c.productUrl, c.url, prod.url, c.landing_url);
+  let imageStr = String(image || '').trim();
+  if (imageStr.startsWith('//')) imageStr = `https:${imageStr}`;
+  const urlStr = typeof urlRaw === 'string' && /^https?:\/\//.test(urlRaw) ? urlRaw : `https://zigzag.kr/catalog/products/${id}`;
+  return {
+    id: String(id),
+    name: decodeEntities(String(name)),
+    brand: String(pickFirst(shopObj.name, c.shop_name, c.shopName, c.brand?.name, c.brand_name, c.brandName, prod.shop_name, badgeBrand) || '').trim(),
+    price,
+    originalPrice: orig,
+    discountRate: rate,
+    image: imageStr,
+    url: urlStr,
+    reviewCount: reviewCountRaw === null || reviewCountRaw === undefined ? null : intOrNull(String(reviewCountRaw)),
+    rating: scoreRaw === null || scoreRaw === undefined ? null : floatOrNull(scoreRaw),
+  };
+}
+
+/** final_price 위치에서 가까운 '{' 부터 바깥으로 넓히며 이 상품 카드의 JSON 객체를 찾아 파싱한다 */
+function zigzagCardAt(s, anchor) {
+  const pidKey = s.lastIndexOf('"product_id"', anchor);
+  const from = pidKey >= 0 && anchor - pidKey <= 20000 ? pidKey : anchor;
+  let start = s.lastIndexOf('{', from);
+  for (let tries = 0; tries < 8 && start >= 0 && from - start <= 20000; tries++) {
+    const json = extractJsonObject(s, start);
+    if (json && anchor <= start + json.length) { // anchor 를 품은 객체만 (앞 카드 객체 오인 방지)
+      try {
+        const item = zigzagItemFromObject(JSON.parse(json));
+        if (item) return item;
+      } catch { /* 다음 후보 */ }
+    }
+    start = s.lastIndexOf('{', start - 1);
+  }
+  return null;
+}
+
+/** JSON 경계가 깨져 구조 파싱이 안 될 때 — final_price 주변 글자에서 필드를 정규식으로 건진다 */
+function zigzagCardFromWindow(s, anchor) {
+  const before = s.slice(Math.max(0, anchor - 20000), anchor);
+  const after = s.slice(anchor, Math.min(s.length, anchor + 5000));
+  const idm = [...before.matchAll(/"product_id"\s*:\s*"?([A-Za-z0-9_-]+)"?/g)].pop();
+  if (!idm) return null;
+  const tm = [...before.matchAll(/"title"\s*:\s*"((?:[^"\\]|\\.)*)"/g)].pop();
+  let name = '';
+  if (tm) { try { name = JSON.parse(`"${tm[1]}"`); } catch { name = tm[1]; } }
+  if (!name) return null;
+  const head = s.slice(anchor, anchor + 240);
+  const pm = head.match(/^"final_price"\s*:\s*(\d+)/);
+  const price = pm ? Number(pm[1]) : 0;
+  if (!(price > 0)) return null;
+  const dm = head.match(/"final_price_discount_rate"\s*:\s*(\d+)/);
+  const mm = head.match(/"max_price"\s*:\s*(\d+)/);
+  const normals = [...before.matchAll(/"normal"\s*:\s*"([^"]+)"/g)];
+  const image = normals.length ? normals[normals.length - 1][1] : '';
+  const shopM = after.match(/"shop"\s*:\s*\{[^{}]*?"name"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  let brand = '';
+  if (shopM) { try { brand = JSON.parse(`"${shopM[1]}"`); } catch { brand = shopM[1]; } }
+  const rvM = after.match(/"review"\s*:\s*(\{[^{}]*\})/);
+  let reviewCount = null;
+  let rating = null;
+  if (rvM) {
+    try {
+      const rv = JSON.parse(rvM[1]);
+      reviewCount = intOrNull(String(rv.count ?? ''));
+      rating = floatOrNull(rv.score);
+    } catch { /* 리뷰 없음 */ }
+  }
+  return {
+    id: idm[1], name, brand, price,
+    originalPrice: mm ? Number(mm[1]) : null,
+    discountRate: dm ? Number(dm[1]) : 0,
+    image, url: `https://zigzag.kr/catalog/products/${idm[1]}`,
+    reviewCount, rating,
+  };
+}
+
+function extractZigzagCards(s) {
+  const out = [];
+  const seen = new Set();
+  const re = /"final_price"\s*:\s*\d+/g;
+  let m;
+  while ((m = re.exec(s))) {
+    const anchor = m.index;
+    const item = zigzagCardAt(s, anchor) || zigzagCardFromWindow(s, anchor);
+    if (!item) continue;
+    const id = String(item.id || '').trim();
+    const name = String(item.name || '').replace(/\s+/g, ' ').trim();
+    const price = toNum(item.price);
+    if (!id || !name || !(price > 0) || seen.has(id)) continue;
+    seen.add(id);
+    const orig = toNum(item.originalPrice);
+    const rate = intOrNull(item.discountRate) || (orig > price ? Math.round((1 - price / orig) * 100) : 0);
+    out.push({
+      id,
+      rank: out.length + 1,
+      brand: String(item.brand || '').trim(),
+      name,
+      price,
+      originalPrice: orig > price ? orig : null,
+      discountRate: rate,
+      image: String(item.image || '').trim(),
+      url: String(item.url || '').trim() || `https://zigzag.kr/catalog/products/${id}`,
+      reviewCount: typeof item.reviewCount === 'number' ? item.reviewCount : null,
+      rating: typeof item.rating === 'number' ? item.rating : null,
+      siteCategory: null,
+    });
+  }
+  return out;
+}
+
+/* ───────────── 사이트 정의 (22곳) ───────────── */
+
+const NEW_MALL_CAP = 100; // 신규 몰은 몰당 상위 100건까지만 — feed.json 경량 유지
 
 async function getText(url, headers = {}, method = 'GET', body = undefined) {
   const res = await fetch(url, {
@@ -1002,6 +1184,28 @@ export const SITES = [
       return parseAuction(r.text).slice(0, NEW_MALL_CAP);
     },
   },
+  /* ── v1.4 신규: 지그재그 — CloudFront 200 0B(해외 IP 등)면 skip(직전 목록 유지), 국내 IP(갤럭시북) 실측 20건 ── */
+  {
+    id: 'zigzag', name: '지그재그', group: '패션',
+    async load() {
+      const r = await getText('https://zigzag.kr/categories/-1', { Accept: 'text/html,application/xhtml+xml', Referer: 'https://zigzag.kr/' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      const text = String(r.text || '');
+      if (text.trim().length < 200) {
+        // 해외 IP CloudFront: HTTP 200 + 0B — 실패로 세지 않고 이번만 건너뛴다(직전 피드의 지그재그 상품 유지)
+        const e = new Error(`빈 응답(${text.length}B · HTTP ${r.status}) — 해외 IP CloudFront 차단 · 국내 IP(갤럭시북)만 수집`);
+        e.skip = true;
+        e.status = r.status;
+        throw e;
+      }
+      const items = parseZigzag(text).slice(0, NEW_MALL_CAP);
+      if (!items.length) {
+        const d = zigzagDiagnostics(text);
+        throw new Error(`파싱 결과 0건 (${d.bytes}B · CnvProductCardPrice ${d.cardPrice} · final_price ${d.finalPrice} · product_id ${d.productId} · 이스케이프 ${d.escaped ? '예' : '아니오'})`);
+      }
+      return items;
+    },
+  },
 ];
 
 /* ───────────── 수집 실행 ───────────── */
@@ -1075,6 +1279,19 @@ function toFeedProduct(site, raw, siteTotal) {
   return p;
 }
 
+/** 직전 피드에서 그대로 이어받은 상품 — 피드에는 몰 안 백분위(pct)만 남으므로 순위(rank)·몰 전체 건수(siteTotal)를 되살린다 (점수·급상승 재계산용) */
+export function restoreCarriedRank(items) {
+  const total = items.length;
+  for (const p of items) {
+    if (typeof p.rank === 'number' && p.rank >= 1 && p.siteTotal > 0) continue;
+    const raw = Number(p.pct);
+    const pct = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0;
+    p.siteTotal = total;
+    p.rank = total > 1 ? Math.min(total, Math.max(1, Math.round(total - pct * (total - 1)))) : 1;
+  }
+  return items;
+}
+
 export async function collect({ only = null, prevFeed = null, log = console.log } = {}) {
   const startedAt = Date.now();
   const prevSites = new Map((prevFeed?.sites || []).map((s) => [s.id, s]));
@@ -1094,7 +1311,7 @@ export async function collect({ only = null, prevFeed = null, log = console.log 
       const old = prevProductsBySite.get(site.id) || [];
       const ps = prevSites.get(site.id);
       if (old.length) {
-        products.push(...old);
+        products.push(...restoreCarriedRank(old));
         siteReports.push({ id: site.id, name: site.name, group: site.group, ok: ps?.ok ?? true, status: ps?.status ?? 200, count: old.length, ms: ps?.ms ?? 0, error: ps?.error ?? null, stale: !!ps?.stale, carried: true, fetchedAt: ps?.fetchedAt || null });
       }
       continue;
@@ -1110,9 +1327,11 @@ export async function collect({ only = null, prevFeed = null, log = console.log 
     } catch (e) {
       const old = prevProductsBySite.get(site.id) || [];
       const err = String(e?.message || e);
-      if (old.length) products.push(...old); // 직전 정상 유지
-      siteReports.push({ id: site.id, name: site.name, group: site.group, ok: false, status: e?.status || 0, count: old.length, ms: Date.now() - t0, error: err, stale: old.length > 0, carried: old.length > 0, fetchedAt: prevSites.get(site.id)?.fetchedAt || null });
-      log(`  ✗ ${site.name.padEnd(10)} 실패: ${err}${old.length ? ` → 직전 ${old.length}건 유지` : ' → 0건(숨김)'}`);
+      const skipped = e?.skip === true; // 해외 IP 0B 처럼 '이번만 건너뜀' — 실패로 세지 않고 직전 목록을 유지한다
+      if (old.length) products.push(...restoreCarriedRank(old)); // 직전 정상 유지
+      const kept = skipped && old.length > 0;
+      siteReports.push({ id: site.id, name: site.name, group: site.group, ok: kept, status: e?.status || 0, count: old.length, ms: Date.now() - t0, error: kept ? null : err, stale: old.length > 0, carried: old.length > 0, ...(skipped ? { skipped: true } : {}), fetchedAt: prevSites.get(site.id)?.fetchedAt || null });
+      log(`  ${skipped ? '↷' : '✗'} ${site.name.padEnd(10)} ${skipped ? '건너뜀' : '실패'}: ${err}${old.length ? ` → 직전 ${old.length}건 유지` : ' → 0건(숨김)'}`);
     }
     if (siteIdx < SITES.length) await sleep(DELAY_MS);
   }

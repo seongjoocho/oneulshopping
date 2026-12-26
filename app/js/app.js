@@ -1,4 +1,4 @@
-// 오늘의쇼핑(오쇼) v1.3.3 — 프론트엔드 (무의존성 ES 모듈)
+// 오늘의쇼핑(오쇼) v1.4.0 — 프론트엔드 (무의존성 ES 모듈)
 // 데이터: 배포본은 GitHub feed 브랜치의 최신 app/data/feed.json(GitHub raw)과 main 브랜치 raw 를 함께 받아 generatedAt 이 더 최신인 쪽을 쓴다 — 둘 다 실패하면 ./data/feed.json 폴백 (수집기가 60분마다 갱신)
 // v1.2: 히어로 수동 스와이프 캐러셀(3장) · 3:4 사진 카드 그리드 · 2단 카테고리 시트
 // v1.2.1: 히어로 1번 슬라이드 상품은 그리드에서 제외(2위부터) · 1개뿐이면 1위 그대로
@@ -6,8 +6,9 @@
 // v1.3.1: 쇼핑몰 14곳 → 21곳 (EQL · GS샵 · 신세계라이브쇼핑 · 뉴발란스 · 코오롱몰 · 폴더 · 옥션) — 몰 개수 문구는 feed.json 기준으로 자동
 // v1.3.2: 피드를 GitHub raw 라이브로 읽기 — 피드만 바뀐 커밋은 Vercel 재배포를 건너뛰어(app/vercel.json ignoreCommand)도 항상 최신 · 로컬(localhost)·오프라인·원격 실패 시 ./data/feed.json 폴백
 // v1.3.3: 자동 수집 커밋을 전용 feed 브랜치로 분리(Vercel 자동 배포 꺼짐 — app/vercel.json git.deploymentEnabled.feed=false → 배포 한도 소모 0) · 배포본은 feed raw 와 main raw 중 generatedAt 이 더 최신인 피드를 사용(갤럭시북이 아직 main 에 푸시해도 옛 피드로 안 굳음)
+// v1.4.0: 22번째 쇼핑몰 지그재그 추가(수집기 전용 변경 · 화면은 feed.json 기준으로 자동) — 해외 IP 에서는 지그재그가 200 0B 라 건너뛰고 직전 목록 유지
 
-const APP_VERSION = '1.3.3';
+const APP_VERSION = '1.4.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 

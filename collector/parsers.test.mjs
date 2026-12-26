@@ -9,6 +9,7 @@ import {
   parseMusinsa, parse29cm, parseWconcept, parseNike, parseAbcmart, parseSsf, parseSsg, parseKurly,
   parseDaiso, parseHmall, parseCjonstyle, parseHwahae, parseHalfclub, decodeDevalue, hmallImageUrl,
   parseEql, parseGsshop, parseShinsegae, parseNbkorea, parseKolonmall, parseFolderstyle, parseAuction,
+  parseZigzag, zigzagDiagnostics, restoreCarriedRank, collect,
   decodeBody, SITES,
   extractBrandFromName, normalizeDiscount, encodeFeed, decodeFeed,
 } from './collect.mjs';
@@ -45,6 +46,7 @@ const PARSER_CASES = [
   ['nbkorea', 'nbkorea.html', parseNbkorea, 3, '뉴발란스', 1, 'https://www.nbkorea.com/product/productDetail.action?styleCode='],
   ['kolonmall', 'kolonmall.html', parseKolonmall, 3, '커스텀멜로우', 1, 'https://www.kolonmall.com/Product/'],
   ['folderstyle', 'folderstyle.html', parseFolderstyle, 3, '크록스', 1, 'https://www.folderstyle.com/shop/shopdetail.html?branduid='],
+  ['zigzag', 'zigzag.html', parseZigzag, 3, '스파오', 1, 'https://zigzag.kr/catalog/products/'],
 ];
 
 for (const [id, file, fn, minCount, firstBrand, firstRank, urlPrefix] of PARSER_CASES) {
@@ -286,10 +288,166 @@ test('auction: EUC-KR(ks_c_5601-1987) 본문을 디코드해야 한글이 깨지
   assert.ok(!parseAuction(wrong).some((x) => x.name === items[0].name));
 });
 
-test('v1.3.1: 수집 대상 21곳 — 신규 7곳이 SITES 에 들어 있다', () => {
-  assert.equal(SITES.length, 21);
+test('v1.3.1: 신규 7곳이 SITES 에 들어 있다 (전체 22곳은 아래 v1.4 테스트)', () => {
   for (const id of ['eql', 'gsshop', 'shinsegae', 'nbkorea', 'kolonmall', 'folderstyle', 'auction']) {
     assert.ok(SITES.some((s) => s.id === id), id);
+  }
+});
+
+/* ───────────── v1.4: 22번째 지그재그 ───────────── */
+
+test('v1.4: 수집 대상 22곳 — 신규 7곳 + 22번째 지그재그가 SITES 끝에 들어 있다', () => {
+  assert.equal(SITES.length, 22);
+  const zz = SITES[SITES.length - 1];
+  assert.equal(zz.id, 'zigzag');
+  assert.equal(zz.name, '지그재그');
+  assert.equal(zz.group, '패션');
+});
+
+test('zigzag: CnvProductCard JSON — 상품명·판매가·정가·할인율·리뷰·샵·이미지·URL (실측 HTML 픽스처)', () => {
+  const items = parseZigzag(fx('zigzag.html'));
+  assert.equal(items.length, 3);
+  const [a, b, c] = items;
+  assert.equal(a.id, '171834823');
+  assert.equal(a.rank, 1);
+  assert.equal(a.name, '[백지헌PICK/신규컬러💖][소프트얀] 딥 브이넥 니트_SPKWG49G01');
+  assert.equal(a.brand, '스파오');                    // shop.name
+  assert.equal(a.price, 19430);                        // final_price
+  assert.equal(a.originalPrice, 29900);                // max_price
+  assert.equal(a.discountRate, 35);                    // final_price_discount_rate
+  assert.equal(a.reviewCount, 3559);                   // "3,559"
+  assert.equal(a.rating, 4.9);
+  assert.equal(a.image, 'https://cf.product-image.s.zigzag.kr/original/d/2026/12/7/25938_202612070817330382_10929.gif?width=400&height=400&quality=80&format=webp');
+  assert.ok(!a.image.includes('/cms/'), '배지 이미지가 아니라 상품 이미지');
+  assert.equal(a.url, 'https://zigzag.kr/catalog/products/171834823');
+  // \u0026 이스케이프가 & 로 풀리고, 리뷰 없음(null)은 null 로 남는다
+  assert.equal(b.name, '[울] 브이넥&꽈배기 머핀 울 브이넥 니트 (3사이즈 제작/연말/여행)');
+  assert.equal(b.brand, '유라타임');
+  assert.equal(b.price, 18560);
+  assert.equal(b.originalPrice, 25700);
+  assert.equal(b.discountRate, 28);
+  assert.equal(b.reviewCount, 4317);
+  assert.equal(b.rating, 4.7);
+  assert.equal(c.id, '174244410');
+  assert.equal(c.brand, '히니크');
+  assert.equal(c.price, 26190);
+  assert.equal(c.originalPrice, 40000);
+  assert.equal(c.discountRate, 35);
+  assert.equal(c.reviewCount, null);
+  assert.equal(c.rating, null);
+  assert.deepEqual(items.map((x) => x.rank), [1, 2, 3]);
+  // 같은 페이지를 두 번 붙여도 같은 상품 id 는 1건만
+  assert.equal(parseZigzag(fx('zigzag.html') + fx('zigzag.html')).length, 3);
+});
+
+test('zigzag: Next.js RSC flight 처럼 따옴표가 이스케이프돼 있어도 같은 결과', () => {
+  const html = fx('zigzag.html');
+  const escaped = html.replace(/"/g, '\\"'); // flight 문자열 안에 박힌 모양
+  assert.ok(zigzagDiagnostics(escaped).escaped);
+  assert.equal(zigzagDiagnostics(escaped).finalPrice, 0);
+  const items = parseZigzag(escaped);
+  assert.equal(items.length, 3);
+  assert.equal(items[0].id, '171834823');
+  assert.equal(items[0].price, 19430);
+  assert.equal(items[0].brand, '스파오');
+  assert.equal(items[0].reviewCount, 3559);
+  assert.equal(items[0].image, parseZigzag(html)[0].image);
+  assert.deepEqual(items.map((x) => x.id), ['171834823', '166884106', '174244410']);
+});
+
+test('zigzag: JSON 경계가 깨져도 final_price 주변 글자에서 정규식으로 건져 낸다', () => {
+  const broken = fx('zigzag.html').replaceAll('"color_option_list":null', '"color_option_list":undefined');
+  const items = parseZigzag(broken);
+  assert.equal(items.length, 3);
+  assert.equal(items[0].price, 19430);
+  assert.equal(items[0].brand, '스파오');
+  assert.equal(items[0].reviewCount, 3559);
+  assert.equal(items[2].reviewCount, null);
+});
+
+test('zigzag: 해외 IP CloudFront 0B 응답은 빈 배열 — 예외 없이 건너뛴다', () => {
+  assert.deepEqual(parseZigzag(''), []);
+  assert.deepEqual(parseZigzag('   \n'), []);
+  assert.deepEqual(parseZigzag('Just a moment...'), []);
+  const d = zigzagDiagnostics('');
+  assert.equal(d.bytes, 0);
+  assert.equal(d.cardPrice, 0);
+  assert.equal(d.finalPrice, 0);
+  assert.equal(d.escaped, false);
+  // 211KB 급 HTML 인데 상품 카드가 하나도 없으면 0건 + 진단 카운트
+  const noCard = '<html><body>' + 'x'.repeat(500) + '</body></html>';
+  assert.deepEqual(parseZigzag(noCard), []);
+  assert.equal(zigzagDiagnostics(noCard).bytes > 500, true);
+});
+
+test('v1.4 이어받은 상품: pct → rank·siteTotal 복원 (이어받아도 점수가 0으로 무너지지 않는다)', () => {
+  const items = [{ pct: 1 }, { pct: 0.5 }, { pct: 0 }];
+  restoreCarriedRank(items);
+  assert.deepEqual(items.map((x) => x.rank), [1, 2, 3]);
+  assert.deepEqual(items.map((x) => x.siteTotal), [3, 3, 3]);
+  const single = [{ pct: 0 }];
+  restoreCarriedRank(single);
+  assert.equal(single[0].rank, 1);
+  assert.equal(single[0].siteTotal, 1);
+});
+
+test('zigzag: 0B(건너뜀)면 collect 가 직전 피드의 지그재그 상품을 지키고 전체 수집을 깨지 않는다', async () => {
+  const zz = SITES.find((s) => s.id === 'zigzag');
+  const origLoad = zz.load;
+  zz.load = async () => {
+    const e = new Error('빈 응답(0B · HTTP 200) — 해외 IP CloudFront 차단 · 국내 IP(갤럭시북)만 수집');
+    e.skip = true;
+    e.status = 200;
+    throw e;
+  };
+  const base = { originalPrice: null, discountRate: 0, image: '', url: '', category: 'other', reviewCount: null, rating: null, crossCount: 1, crossSites: [], hot: false, bundle: false, rankDelta: null };
+  const prevFeed = {
+    generatedAtMs: 1700000000000,
+    sites: [
+      { id: 'musinsa', name: '무신사', group: '패션', ok: true, count: 1 },
+      { id: 'zigzag', name: '지그재그', group: '패션', ok: true, count: 2 },
+    ],
+    products: [
+      { ...base, id: 'musinsa:1', site: 'musinsa', siteName: '무신사', brand: '나이키', name: '나이키 에어 맥스 엑시', price: 83000, url: 'https://www.musinsa.com/products/1', category: 'shoes', pct: 1, score: 80 },
+      { ...base, id: 'zigzag:169746777', site: 'zigzag', siteName: '지그재그', brand: '메이빈스', name: '라미 쉬폰 미니 원피스', price: 19430, originalPrice: 29900, discountRate: 35, image: 'https://cf.image-farm.s.zigzag.kr/a.png', url: 'https://zigzag.kr/catalog/products/169746777', pct: 1, score: 90, hot: true },
+      { ...base, id: 'zigzag:161109256', site: 'zigzag', siteName: '지그재그', brand: '슬로우앤드', name: '[단독] 웜기모 와플 와이드 슬랙스', price: 22900, originalPrice: 30500, discountRate: 25, image: 'https://cf.image-farm.s.zigzag.kr/b.png', url: 'https://zigzag.kr/catalog/products/161109256', pct: 0, score: 60 },
+    ],
+  };
+  try {
+    const feed = await collect({ only: ['zigzag'], prevFeed, log: () => {} });
+    const report = feed.sites.find((s) => s.id === 'zigzag');
+    assert.equal(report.ok, true);          // 실패가 아니라 '건너뜀'
+    assert.equal(report.skipped, true);
+    assert.equal(report.stale, true);       // 직전 목록 유지
+    assert.equal(report.carried, true);
+    assert.equal(report.count, 2);
+    assert.equal(report.error, null);
+    const kept = feed.products.filter((p) => p.site === 'zigzag');
+    assert.equal(kept.length, 2);
+    assert.deepEqual(kept.map((p) => p.id).sort(), ['zigzag:161109256', 'zigzag:169746777']);
+    assert.equal(kept.find((p) => p.id === 'zigzag:169746777').pct, 1); // 점수·순위가 0으로 무너지지 않는다
+    assert.ok(kept.find((p) => p.id === 'zigzag:169746777').score > 50);
+    assert.equal(feed.totals.sitesFail, 0); // 전체 수집은 정상
+    assert.equal(feed.totals.sitesOk, 2);
+  } finally {
+    zz.load = origLoad;
+  }
+});
+
+test('zigzag: 직전 피드에 지그재그가 없고 0B 면 실패로 기록하고 나머지는 그대로 수집한다', async () => {
+  const zz = SITES.find((s) => s.id === 'zigzag');
+  const origLoad = zz.load;
+  zz.load = async () => { const e = new Error('빈 응답(0B · HTTP 200)'); e.skip = true; e.status = 200; throw e; };
+  try {
+    const feed = await collect({ only: ['zigzag'], prevFeed: null, log: () => {} });
+    const report = feed.sites.find((s) => s.id === 'zigzag');
+    assert.equal(report.ok, false);
+    assert.equal(report.skipped, true);
+    assert.equal(report.count, 0);
+    assert.ok(String(report.error).includes('0B'));
+    assert.equal(feed.totals.products, 0);
+  } finally {
+    zz.load = origLoad;
   }
 });
 

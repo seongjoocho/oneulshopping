@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""오늘의쇼핑 v1.3.2 검증 + 스크린샷 (v1.3.1 21곳 확장 + v1.3.2 라이브 피드).
+"""오늘의쇼핑 v1.4.0 검증 + 스크린샷 (22곳 확장 + 라이브 피드).
 
+- v1.4.0: 쇼핑몰 22곳(22번째 지그재그) · 쇼핑몰 시트 23개(전체 + 22곳) · 상태줄·제목 '22곳'(index.html) ·
+        버전·곳 수는 app.js/feed.json 에서 읽음(하드코딩 제거)
 - v1.3.2: 피드를 GitHub raw 라이브로 읽기(app.js) — 로컬 127.0.0.1 테스트는 ./data/feed.json 우선(data-feed-source="local") ·
         app/vercel.json ignoreCommand(피드만 바뀐 커밋은 Vercel 재배포 생략) · ?v=132
 - v1.3.1: 쇼핑몰 21곳(EQL · GS샵 · 신세계라이브쇼핑 · 뉴발란스 · 코오롱몰 · 폴더 · 옥션 추가) ·
-        쇼핑몰 시트 22개(전체 + 21곳) · 상태줄·제목 '21곳' · 옥션 EUC-KR 한글 정상 · 폴더 신발 분류 ·
+        옥션 EUC-KR 한글 정상 · 폴더 신발 분류 ·
         몰당 신규 상품 ≤ 100건(경량 유지) · 신규 7곳 필터 동작
 - v1.3 회귀: 급상승 배지(▲N · NEW) + '급상승' 정렬(직전 수집 대비 몰 안 순위) · 카드 최저가·N몰 라벨 ·
         롱프레스(380ms) 빠른 비교 트레이 · 좌우 스와이프 품목 이동(히어로·칩바와 충돌 없음 · 세로 스크롤 락) ·
@@ -51,7 +53,9 @@ for r in FEED["products"]:
 BY_ID = {p["id"]: p for p in PRODUCTS}
 SITE_NAME = {s["id"]: s["name"] for s in SITES}
 N_SITES = len(SITES)
-VERSION = "1.3.2"
+import re as _re
+_m = _re.search(r"APP_VERSION\s*=\s*'([^']+)'", open(os.path.join(ROOT, "js", "app.js"), encoding="utf-8").read())
+VERSION = _m.group(1) if _m else "1.4.0"
 for p in PRODUCTS:
     p["siteName"] = SITE_NAME[p["site"]]
 HAS_DELTA = HAS_RD_COL and any(isinstance(p["rd"], (int, float)) and not isinstance(p["rd"], bool) for p in PRODUCTS)
@@ -1346,14 +1350,15 @@ def main():
         b.close()
 
         # ═════════ 8) v1.3.1 — 21곳 확장 검증 (신규 7곳) ═════════
-        print("\n[8] v1.3.1 — 21곳 확장 · 신규 7곳")
+        print("\n[8] v1.3.1 — 21곳 확장 · 신규 7곳 + v1.4.0 지그재그(22곳)")
         new_ids = ["eql", "gsshop", "shinsegae", "nbkorea", "kolonmall", "folderstyle", "auction"]
         new_names = {"eql": "EQL", "gsshop": "GS샵", "shinsegae": "신세계라이브쇼핑", "nbkorea": "뉴발란스",
                      "kolonmall": "코오롱몰", "folderstyle": "폴더", "auction": "옥션"}
         feed_sites = {s["id"]: s for s in SITES}
-        check("피드: 사이트 21곳 · 정상 21/21 · 신규 7곳 포함",
-              len(SITES) == 21 and FEED["totals"]["sitesOk"] == 21 and FEED["totals"]["sitesTotal"] == 21
-              and all(i in feed_sites and feed_sites[i]["ok"] and feed_sites[i]["count"] > 0 for i in new_ids),
+        check(f"피드: 사이트 {N_SITES}곳 · 신규 7곳 + 지그재그 포함 · 정상 {FEED['totals']['sitesOk']}/{N_SITES}",
+              N_SITES == 22 and FEED["totals"]["sitesTotal"] == N_SITES and FEED["totals"]["sitesOk"] == N_SITES
+              and all(i in feed_sites for i in new_ids + ["zigzag"])
+              and feed_sites["zigzag"]["name"] == "지그재그",
               f"{FEED['totals']}")
         new_products = [x for x in PRODUCTS if x["site"] in new_ids]
         check("피드: 신규 7곳 상품이 목록에 편입 · 몰당 ≤100건(경량 유지)",
@@ -1380,8 +1385,8 @@ def main():
           title: document.title,
           desc: document.querySelector('meta[name="description"]')?.content || '',
         })""")
-        check("390: 상태줄·제목에 21곳 표시 · 가로 넘침 없음",
-              "21곳" in v131["stats"] and "21곳" in v131["title"] and "21곳" in v131["desc"] and v131["overflow"] <= 0,
+        check(f"390: 상태줄·제목에 {N_SITES}곳 표시 · 가로 넘침 없음",
+              f"{N_SITES}곳" in v131["stats"] and f"{N_SITES}곳" in v131["title"] and f"{N_SITES}곳" in v131["desc"] and v131["overflow"] <= 0,
               f"{v131['stats']} / {v131['title'][:40]}")
         page.click('#mallSheetBtn')
         page.wait_for_selector('#mallSheet:not([hidden])')
@@ -1390,9 +1395,10 @@ def main():
           btns: document.querySelectorAll('#mallGrid .mall-btn').length,
           names: [...document.querySelectorAll('#mallGrid .mall-btn-name')].map(x => x.textContent),
         })""")
-        check("쇼핑몰 시트: 21곳 + 전체 = 22개 · 신규 7곳 이름이 모두 보인다",
-              sheet["btns"] == 22 and all(sheet["names"][k] == new_names[i] for k, i in zip(range(15, 22), new_ids)),
-              f"{sheet['btns']}개 / {sheet['names'][14:22]}")
+        check(f"쇼핑몰 시트: {N_SITES}곳 + 전체 = {N_SITES + 1}개 · 신규 7곳 이름이 모두 보인다 · 마지막은 지그재그",
+              sheet["btns"] == N_SITES + 1 and all(sheet["names"][k] == new_names[i] for k, i in zip(range(15, 22), new_ids))
+              and sheet["names"][-1] == "지그재그",
+              f"{sheet['btns']}개 / {sheet['names'][14:23]}")
         # 시트를 맨 아래로 스크롤해 신규 7곳이 보이게 한 뒤 대표 스크린샷
         page.evaluate("() => { const s = document.querySelector('#mallSheet .sheet'); s.scrollTop = s.scrollHeight; }")
         page.wait_for_timeout(400)
@@ -1422,7 +1428,7 @@ def main():
         page.click('#mallApplyBtn')
         page.wait_for_timeout(350)
         reset31 = page.evaluate("() => document.querySelector('.feed-sub').textContent")
-        check("21곳 필터 초기화 → 전체 복귀", reset31 == f"{TOTAL:,}개", reset31)
+        check(f"{N_SITES}곳 필터 초기화 → 전체 복귀", reset31 == f"{TOTAL:,}개", reset31)
         ctx.close()
         b.close()
 
