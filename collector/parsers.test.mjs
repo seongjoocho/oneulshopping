@@ -14,6 +14,8 @@ import {
   decodeBody, SITES, SITE_CAPS, TOTAL_CAP, capForSite,
   parseHwahaeRanking, parseShinsegaeList, ZIGZAG_EXTRA_CATEGORIES,
   extractBrandFromName, normalizeDiscount, encodeFeed, decodeFeed,
+  parseKolonmallGraphql, load29cmPaged, loadWconceptPaged, loadKolonmallBest, loadAbcmartPaged,
+  CM29_CATEGORIES, WCONCEPT_DATE_TYPES, ABCMART_RANK_TABS, KOLONMALL_BEST_QUERY, KOLONMALL_GRAPHQL_URL,
 } from './collect.mjs';
 import { classify, visibleCategories, CATEGORY_IDS } from './classify.mjs';
 import {
@@ -1330,4 +1332,146 @@ test('v1.5.1 지그재그 extraCategories: 카테고리 페이지를 같은 폴�
   });
   assert.equal(fallback.length, 3);
   assert.equal(fallback[0].id, '171834823');
+});
+
+/* ───────────── v1.5.2: 4개 몰 카테고리·기간·탭 분할 (29CM · W컨셉 · 코오롱몰 · ABC마트) ───────────── */
+
+test('v1.5.2 4개 몰 분할 상한: SITE_CAPS 가 늘었고 합계는 TOTAL_CAP(5,000) 이하 · 분할 파라미터 목록', () => {
+  const sum = Object.values(SITE_CAPS).reduce((a, b) => a + b, 0);
+  assert.ok(sum <= TOTAL_CAP, `${sum} <= ${TOTAL_CAP}`);
+  assert.ok(SITE_CAPS['29cm'] >= 400 && SITE_CAPS.wconcept >= 400 && SITE_CAPS.kolonmall >= 290 && SITE_CAPS.abcmart >= 160);
+  assert.equal(capForSite('29cm'), SITE_CAPS['29cm']);
+  assert.equal(capForSite('abcmart'), SITE_CAPS.abcmart);
+  assert.equal(capForSite('kolonmall'), SITE_CAPS.kolonmall);
+  assert.deepEqual(CM29_CATEGORIES, ['100100100', '269100100', '270100100', '266100100', '292100100']);
+  assert.deepEqual(WCONCEPT_DATE_TYPES, ['daily', 'weekly', 'monthly', 'realtime']);
+  assert.deepEqual(ABCMART_RANK_TABS.map(([tab, type]) => `${tab}/${type}`), ['R/V', 'W/P', 'M/P', 'R/S']);
+});
+
+test('v1.5.2 29CM 카테고리 분할 로더: 카테고리 코드를 차례로 1회씩 호출 · 중복 제거 · 순번 재계산', async () => {
+  const base = JSON.parse(fx('29cm.json'));
+  const calls = [];
+  const getTextFn = async (url) => {
+    calls.push(url);
+    const idx = CM29_CATEGORIES.indexOf(new URL(url).searchParams.get('categoryList'));
+    const j = JSON.parse(JSON.stringify(base));
+    j.data.content.forEach((it, i) => { it.itemNo = 900000 + idx * 10 + i; });
+    if (idx > 0) j.data.content[0].itemNo = 900000; // 0번 카테고리 첫 상품과 겹침 → 중복 제거 확인
+    return { status: 200, text: JSON.stringify(j) };
+  };
+  const items = await load29cmPaged({ getTextFn });
+  assert.equal(calls.length, CM29_CATEGORIES.length);
+  assert.deepEqual(calls.map((u) => new URL(u).searchParams.get('categoryList')), CM29_CATEGORIES);
+  assert.ok(calls.every((u) => u.includes('periodSort=NOW') && u.includes('limit=100') && u.includes('offset=0')));
+  assert.equal(items.length, 11); // 3건 × 5카테고리 = 15 − 중복 4건
+  assert.equal(new Set(items.map((x) => x.id)).size, 11);
+  assert.deepEqual(items.map((x) => x.rank), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+});
+
+test('v1.5.2 W컨셉 기간 분할 로더: dateType 을 daily→weekly→monthly→realtime 으로 POST · 중복 제거', async () => {
+  const base = JSON.parse(fx('wconcept.json'));
+  const calls = [];
+  const getTextFn = async (url, headers, method, body) => {
+    const b = JSON.parse(body);
+    calls.push({ url, method, dateType: b.dateType, key: headers['DISPLAY-API-KEY'], pageSize: b.pageSize });
+    const idx = WCONCEPT_DATE_TYPES.indexOf(b.dateType);
+    const j = JSON.parse(JSON.stringify(base));
+    j.data.content.forEach((it, i) => { it.itemCd = String(700000000 + idx * 10 + i); });
+    if (idx > 0) j.data.content[1].itemCd = '700000000'; // 0번 기간 첫 상품과 겹침
+    return { status: 200, text: JSON.stringify(j) };
+  };
+  const items = await loadWconceptPaged({ getTextFn });
+  assert.equal(calls.length, WCONCEPT_DATE_TYPES.length);
+  assert.deepEqual(calls.map((c) => c.dateType), WCONCEPT_DATE_TYPES);
+  assert.ok(calls.every((c) => c.method === 'POST' && c.key && c.pageSize === 200));
+  assert.equal(items.length, 9); // 3건 × 4기간 = 12 − 중복 3건
+  assert.equal(new Set(items.map((x) => x.id)).size, 9);
+  assert.deepEqual(items.map((x) => x.rank), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+});
+
+test('v1.5.2 코오롱몰 GraphQL 파서: bestItems.results → 상품 (가격 0 제외)·사이트 카테고리·URL', () => {
+  const payload = { data: { bestItems: { page: { totalCount: 2, currentPage: 1, perPage: 300 }, results: [
+    { code: 'CQCAW25714BKX', name: '커스텀멜로우 코트', supplierBrandName: '커스텀멜로우', representationImage: 'https://images.kolonmall.com/1.jpg', price: { discountRate: 20, price: 152000, wishPrice: 190000 }, stdCategoryLevel1: '여성', stdCategoryLevel2: '아우터', stdCategoryLevel3: '코트' },
+    { code: 'BAD0', name: '가격 없음', supplierBrandName: '', representationImage: '', price: { discountRate: 0, price: 0, wishPrice: 0 } },
+  ] } } };
+  const items = parseKolonmallGraphql(JSON.stringify(payload));
+  assert.equal(items.length, 1);
+  assert.equal(items[0].rank, 1);
+  assert.equal(items[0].id, 'CQCAW25714BKX');
+  assert.equal(items[0].brand, '커스텀멜로우');
+  assert.equal(items[0].price, 152000);
+  assert.equal(items[0].originalPrice, 190000);
+  assert.equal(items[0].discountRate, 20);
+  assert.equal(items[0].siteCategory, '여성 아우터 코트');
+  assert.equal(items[0].url, 'https://www.kolonmall.com/Product/CQCAW25714BKX');
+  assert.deepEqual(parseKolonmallGraphql('{"data":{"bestItems":{"results":[]}}}'), []);
+  assert.deepEqual(parseKolonmallGraphql('{"errors":[{"message":"x"}]}'), []);
+});
+
+test('v1.5.2 코오롱몰 로더: 공개 GraphQL 1요청(pageSize=300) → 실패하면 /View/Best HTML 폴백', async () => {
+  const payload = JSON.stringify({ data: { bestItems: { page: { totalCount: 1, currentPage: 1, perPage: 300 }, results: [
+    { code: 'CQCAW25714BKX', name: '커스텀멜로우 코트', supplierBrandName: '커스텀멜로우', representationImage: 'https://images.kolonmall.com/1.jpg', price: { discountRate: 20, price: 152000, wishPrice: 190000 } },
+  ] } } });
+  const calls = [];
+  const ok = await loadKolonmallBest({ getTextFn: async (url, headers, method, body) => {
+    calls.push({ url, method, body: body ? JSON.parse(body) : null });
+    return { status: 200, text: payload };
+  } });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, KOLONMALL_GRAPHQL_URL);
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].body.operationName, 'bestItems');
+  assert.deepEqual(calls[0].body.variables, { page: 1, pageSize: 300 });
+  assert.equal(calls[0].body.query, KOLONMALL_BEST_QUERY);
+  assert.equal(ok.length, 1);
+  assert.equal(ok[0].rank, 1);
+
+  const fb = [];
+  const items = await loadKolonmallBest({ getTextFn: async (url) => {
+    fb.push(url);
+    if (url === KOLONMALL_GRAPHQL_URL) return { status: 500, text: '' };
+    return { status: 200, text: fx('kolonmall.html') };
+  } });
+  assert.deepEqual(fb, [KOLONMALL_GRAPHQL_URL, 'https://www.kolonmall.com/View/Best']);
+  assert.ok(items.length >= 3);
+  assert.equal(items[0].url, 'https://www.kolonmall.com/Product/CQCAW25714BKX');
+});
+
+test('v1.5.2 ABC마트 실시간 판매 랭킹 마크업: prod-name 뒤 stock-disp-yn span·공백 가격도 파싱', () => {
+  const html = `<ul><li class="col-list-item prod-item smart-search-product-item sold-out" data-product-no="1010118313">
+      <span class="prod-brand">나이키</span> <span class="prod-name"><span class="badge-gender" aria-label="키즈">키즈</span>나이키 스텔라 라이드</span>
+      <span class="stock-disp-yn"></span>
+      <span class="prod-price"> <span class="price-normal-cost">79,000</span> <span class="price-cost"> 29,000 </span> <span class="price-unit">원</span> <span class="price-sale-percent">[63%]</span> </span>
+      <a href="/product?prdtNo=1010118313" class="prod-link" id="prod-link-1010118313"></a></li></ul>`;
+  const [it] = parseAbcmart(html);
+  assert.equal(it.id, '1010118313');
+  assert.equal(it.name, '나이키 스텔라 라이드');
+  assert.equal(it.brand, '나이키');
+  assert.equal(it.price, 29000);
+  assert.equal(it.originalPrice, 79000);
+  assert.equal(it.discountRate, 63);
+  assert.equal(it.url, 'https://abcmart.a-rt.com/product?prdtNo=1010118313');
+  assert.equal(it.siteCategory, '신발');
+});
+
+test('v1.5.2 ABC마트 랭킹 탭 분할 로더: tabGbn·searchType 4조합 호출 · 중복 제거 · 순번 재계산', async () => {
+  const block = (no, name, price) => `<ul><li class="col-list-item prod-item" data-product-no="${no}"><span class="prod-brand">나이키</span> <span class="prod-name">${name}</span> <span class="prod-price"><span class="price-normal-cost">${price}</span><span class="price-cost">${price}</span></span><a href="/product?prdtNo=${no}" class="prod-link"></a></li></ul>`;
+  const pages = {
+    'R/V': block(1, '상품A', '10,000') + block(2, '상품B', '20,000'),
+    'W/P': block(2, '상품B', '20,000') + block(3, '상품C', '30,000'),
+    'M/P': block(3, '상품C', '30,000') + block(4, '상품D', '40,000'),
+    'R/S': block(4, '상품D', '40,000') + block(5, '상품E', '50,000'),
+  };
+  const calls = [];
+  const getTextFn = async (url) => {
+    calls.push(url);
+    const u = new URL(url);
+    return { status: 200, text: pages[`${u.searchParams.get('tabGbn')}/${u.searchParams.get('searchType')}`] || '' };
+  };
+  const items = await loadAbcmartPaged({ getTextFn });
+  assert.equal(calls.length, 4);
+  assert.deepEqual(calls.map((x) => { const u = new URL(x); return `${u.searchParams.get('tabGbn')}/${u.searchParams.get('searchType')}`; }), ['R/V', 'W/P', 'M/P', 'R/S']);
+  assert.ok(calls.every((x) => x.includes('searchChnnlNo=10001') && x.includes('rowsPerPage=40')));
+  assert.deepEqual(items.map((x) => x.id), ['1', '2', '3', '4', '5']);
+  assert.deepEqual(items.map((x) => x.rank), [1, 2, 3, 4, 5]);
 });

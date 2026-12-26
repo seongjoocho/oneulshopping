@@ -238,14 +238,15 @@ export function parseAbcmart(html) {
   for (const raw of blocks) {
     const b = raw.slice(0, raw.indexOf('</li>') > 0 ? raw.indexOf('</li>') : undefined);
     const idm = b.match(/data-product-no="(\d+)"/);
-    const namem = b.match(/<span class="prod-name">([\s\S]*?)<\/span>\s*<span class="prod-price">/);
-    const pricem = b.match(/class="price-cost">([\d,]+)</);
+    // v1.5.2: 실시간 판매 랭킹(tabGbn=R&searchType=S)은 prod-name 과 prod-price 사이에 <span class="stock-disp-yn"></span> 이 끼고 가격에도 공백이 있다 → 둘 다 허용
+    const namem = b.match(/<span class="prod-name">([\s\S]*?)<\/span>\s*(?:<span class="stock-disp-yn">[\s\S]*?<\/span>\s*)?<span class="prod-price">/);
+    const pricem = b.match(/class="price-cost">\s*([\d,]+)\s*</);
     if (!idm || !namem || !pricem) continue;
     const name = stripTags(namem[1].replace(/<span class="badge-gender"[\s\S]*?<\/span>/, ' '));
     const price = toNum(pricem[1]);
     if (!name || !(price > 0)) continue;
-    const norm = toNum((b.match(/class="price-normal-cost">([\d,]+)</) || [])[1]);
-    const pct = intOrNull((b.match(/class="price-sale-percent">\[?(\d+)%?\]?/) || [])[1]) || (norm > price ? Math.round((1 - price / norm) * 100) : 0);
+    const norm = toNum((b.match(/class="price-normal-cost">\s*([\d,]+)\s*</) || [])[1]);
+    const pct = intOrNull((b.match(/class="price-sale-percent">\s*\[?(\d+)%?\]?/) || [])[1]) || (norm > price ? Math.round((1 - price / norm) * 100) : 0);
     const img = (b.match(/<img src="([^"]+)"/) || [])[1] || '';
     const href = (b.match(/<a href="([^"]+)" class="prod-link"/) || [])[1] || `/product?prdtNo=${idm[1]}`;
     out.push({
@@ -699,6 +700,27 @@ function extractJsonObject(src, pos) {
   return null;
 }
 
+/** 코오롱몰 bestItems 결과 1건 → 공통 상품 모양 (HTML RSC 파서 · GraphQL 파서가 함께 쓴다) */
+function kolonmallRow(it, i) {
+  const pr = it?.price || {};
+  const price = toNum(pr.price);
+  const norm = toNum(pr.wishPrice);
+  return {
+    id: String(it.code),
+    rank: i + 1,
+    brand: it.supplierBrandName || '',
+    name: it.name || '',
+    price,
+    originalPrice: norm > price ? norm : null,
+    discountRate: intOrNull(pr.discountRate) || (norm > price ? Math.round((1 - price / norm) * 100) : 0),
+    image: it.representationImage || '',
+    url: `https://www.kolonmall.com/Product/${it.code}`,
+    reviewCount: null,
+    rating: null,
+    siteCategory: [it.stdCategoryLevel1, it.stdCategoryLevel2, it.stdCategoryLevel3].filter(Boolean).join(' ') || null,
+  };
+}
+
 /** 코오롱몰 — /View/Best Next.js RSC flight 안 "bestItems":{...results[]} (100건) */
 export function parseKolonmall(html) {
   const src = String(html);
@@ -715,25 +737,7 @@ export function parseKolonmall(html) {
     } catch { /* 다음 블록 시도 */ }
   }
   if (!best) return [];
-  return best.results.map((it, i) => {
-    const pr = it?.price || {};
-    const price = toNum(pr.price);
-    const norm = toNum(pr.wishPrice);
-    return {
-      id: String(it.code),
-      rank: i + 1,
-      brand: it.supplierBrandName || '',
-      name: it.name || '',
-      price,
-      originalPrice: norm > price ? norm : null,
-      discountRate: intOrNull(pr.discountRate) || (norm > price ? Math.round((1 - price / norm) * 100) : 0),
-      image: it.representationImage || '',
-      url: `https://www.kolonmall.com/Product/${it.code}`,
-      reviewCount: null,
-      rating: null,
-      siteCategory: [it.stdCategoryLevel1, it.stdCategoryLevel2, it.stdCategoryLevel3].filter(Boolean).join(' ') || null,
-    };
-  }).filter((x) => x.id && x.name && x.price > 0);
+  return best.results.map(kolonmallRow).filter((x) => x.id && x.name && x.price > 0);
 }
 
 /** 폴더 — /shop/shopbrand.html HTML (li.item_list · 페이지당 20건) */
@@ -994,12 +998,14 @@ function extractZigzagCards(s) {
 /* ── v1.5.1 몰별 수집 상한 (2026-12-27 · 1,452 → 3,000~5,000건 확장) ──
  * · 1회 응답에 상품이 많이 오는 몰은 cap 만 올려 추가 요청 없이 늘린다 (GS샵 200 · 옥션 200 · CJ온스타일 284 · 다이소 500 · 화해 50).
  * · 페이지·카테고리 파라미터가 통하는 몰만 1~3회 추가 요청(요청 사이 1.2초)으로 펼친다
- *   (무신사·무신사 뷰티·29CM·SSF·컬리·EQL·신세계라이브쇼핑·뉴발란스·폴더·지그재그 · 같은 몰 10페이지 이상 연속 호출 금지).
- * · 몰별 상한 합계(약 3,600건)가 TOTAL_CAP(5,000건)보다 낮게 잡혀 있어 feed.json 은 5,000건을 넘지 않는다. */
+ *   (무신사·무신사 뷰티·SSF·컬리·EQL·신세계라이브쇼핑·뉴발란스·폴더·지그재그 · 같은 몰 10페이지 이상 연속 호출 금지).
+ * · v1.5.2 (2026-12-27): 4개 몰 카테고리·기간·탭 분할 — 29CM 200→480(카테고리 5회) · W컨셉 200→400(dateType 4회) ·
+ *   코오롱몰 100→300(공개 GraphQL pageSize=300 1회) · ABC마트 40→200(랭킹 탭 4회). 추가 요청은 몰당 최대 4회 · 요청 사이 1.2초.
+ * · 몰별 상한 합계(약 4,400건)가 TOTAL_CAP(5,000건)보다 낮게 잡혀 있어 feed.json 은 5,000건을 넘지 않는다. */
 export const SITE_CAPS = {
-  musinsa: 300, musinsa_beauty: 300, '29cm': 200, wconcept: 200, nike: 24, abcmart: 40,
+  musinsa: 300, musinsa_beauty: 300, '29cm': 480, wconcept: 400, nike: 24, abcmart: 200,
   ssf: 180, ssg: 40, kurly: 300, daiso: 500, hmall: 40, cjonstyle: 300, hwahae: 50, halfclub: 100,
-  eql: 60, gsshop: 200, shinsegae: 100, nbkorea: 90, kolonmall: 100, folderstyle: 160, auction: 200, zigzag: 80,
+  eql: 60, gsshop: 200, shinsegae: 100, nbkorea: 90, kolonmall: 300, folderstyle: 160, auction: 200, zigzag: 80,
 };
 export const TOTAL_CAP = 5000;
 const NEW_MALL_CAP = 200; // (구 상수 · 호환용) 신규 몰 기본 상한 — 실제 상한은 SITE_CAPS
@@ -1171,20 +1177,126 @@ async function loadMusinsaPaged(storeCode, siteId) {
 }
 
 const CM29_HEADERS = { Referer: 'https://www.29cm.co.kr/', Origin: 'https://www.29cm.co.kr', Accept: 'application/json' };
-async function load29cmPaged() {
+
+/* ───────────── v1.5.2: 4개 몰 카테고리·기간·탭 분할 (29CM · W컨셉 · 코오롱몰 · ABC마트) ─────────────
+ * · 실측 2026-12-27: 29CM 은 offset 이 무시(total=100)되지만 categoryList 코드가 통하고,
+ *   W컨셉은 domain·genderType 이 무시되지만 dateType(daily·weekly·monthly·realtime)이 통하며,
+ *   코오롱몰은 /View/Best HTML(100건) 대신 공개 GraphQL bestItems resultSize=300 한 번으로 290건 전부,
+ *   ABC마트는 rowsPerPage 가 무시(40 고정)되지만 tabGbn·searchType 랭킹 탭이 통한다(실시간 판매 랭킹 90건).
+ * · 몰당 추가 요청 최대 4회 · 요청 사이 1.2초(DELAY_MS) · 추가 요청 1개가 실패해도 앞서 받은 목록은 유지. */
+
+/** 29CM 카테고리 분할 — 전체 베스트(100) + 여성가방 · 여성슈즈 · 뷰티 · 주방/생활 (각 최대 100건 · 중복 제거) */
+export const CM29_CATEGORIES = [
+  '100100100', // 전체 베스트
+  '269100100', // 여성가방 (숄더백·보스턴백 …)
+  '270100100', // 여성슈즈 (로퍼·플랫·부츠 …)
+  '266100100', // 뷰티
+  '292100100', // 주방/생활 (리빙)
+];
+export async function load29cmPaged({ getTextFn = getText } = {}) {
   const cap = capForSite('29cm');
   const out = [];
   const seen = new Set();
-  for (let offset = 0; offset <= 100; offset += 100) { // limit=100 은 서버 상한, offset 으로 2페이지까지
-    if (offset > 0) await sleep(DELAY_MS);
+  for (let i = 0; i < CM29_CATEGORIES.length; i++) {
+    if (i > 0) await sleep(DELAY_MS);
+    const code = CM29_CATEGORIES[i];
     let r = null;
     try {
-      r = await getText(`https://recommend-api.29cm.co.kr/api/v4/best/items?categoryList=100100100&periodSort=NOW&gender=&limit=100&offset=${offset}`, CM29_HEADERS);
-    } catch (e) { if (offset === 0) throw e; break; }
-    if (!r || r.status !== 200) { if (offset === 0) throw new Error(`HTTP ${r?.status || 0}`); break; }
-    let added = 0;
-    for (const it of parse29cm(r.text)) { if (seen.has(it.id)) continue; seen.add(it.id); out.push(it); added += 1; }
-    if (!added) break; // 같은 목록이 다시 오면 더 요청하지 않는다
+      r = await getTextFn(`https://recommend-api.29cm.co.kr/api/v4/best/items?categoryList=${code}&periodSort=NOW&gender=&limit=100&offset=0`, CM29_HEADERS);
+    } catch (e) { if (i === 0) throw e; continue; }
+    if (!r || r.status !== 200) { if (i === 0) throw new Error(`HTTP ${r?.status || 0}`); continue; }
+    for (const it of parse29cm(r.text)) { if (seen.has(it.id)) continue; seen.add(it.id); out.push(it); }
+    if (i === 0 && !out.length) throw new Error('파싱 결과 0건');
+    if (out.length >= cap) break;
+  }
+  if (!out.length) throw new Error('파싱 결과 0건');
+  return out.slice(0, cap).map((it, i) => ({ ...it, rank: i + 1 }));
+}
+
+/** W컨셉 기간 분할 — 같은 공개 API 의 dateType 을 일간·주간·월간·실시간으로 (각 200건 · 중복 제거 약 388건) */
+export const WCONCEPT_DATE_TYPES = ['daily', 'weekly', 'monthly', 'realtime'];
+export async function loadWconceptPaged({ getTextFn = getText } = {}) {
+  const cap = capForSite('wconcept');
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < WCONCEPT_DATE_TYPES.length; i++) {
+    if (i > 0) await sleep(DELAY_MS);
+    const body = JSON.stringify({
+      domain: 'WOMEN', genderType: 'all', dateType: WCONCEPT_DATE_TYPES[i], ageGroup: 'all',
+      depth1Code: 'ALL', depth2Code: 'ALL', pageSize: 200, pageNo: 1,
+    });
+    let r = null;
+    try {
+      r = await getTextFn('https://gw-front.wconcept.co.kr/display/api/best/v1/product', {
+        'Content-Type': 'application/json; charset=utf-8',
+        'DISPLAY-API-KEY': WCONCEPT_KEY,
+        Origin: 'https://display.wconcept.co.kr',
+        Referer: 'https://display.wconcept.co.kr/',
+      }, 'POST', body);
+    } catch (e) { if (i === 0) throw e; continue; }
+    if (!r || r.status !== 200) { if (i === 0) throw new Error(`HTTP ${r?.status || 0}`); continue; }
+    for (const it of parseWconcept(r.text)) { if (seen.has(it.id)) continue; seen.add(it.id); out.push(it); }
+    if (i === 0 && !out.length) throw new Error('파싱 결과 0건');
+    if (out.length >= cap) break;
+  }
+  if (!out.length) throw new Error('파싱 결과 0건');
+  return out.slice(0, cap).map((it, i) => ({ ...it, rank: i + 1 }));
+}
+
+/** 코오롱몰 공개 GraphQL — /View/Best HTML 에 박힌 bestItems 쿼리 그대로 (totalCount 290 · resultSize 300 한 번) */
+export const KOLONMALL_GRAPHQL_URL = 'https://www.kolonmall.com/graphql';
+export const KOLONMALL_BEST_QUERY = 'query bestItems($catalogType:String$categoryName:String$categoryCode:String$janesType:String$age:String$gender:String$page:Int$pageSize:Int$maxSize:Int$product:String$minDiscountRate:Int$couponApplicable:Boolean$sort:String){bestItems(where:{catalogType:$catalogType categoryName:$categoryName categoryCode:$categoryCode janesType:$janesType age:$age gender:$gender maxSize:$maxSize product:$product minDiscountRate:$minDiscountRate couponApplicable:$couponApplicable sort:$sort}pageNum:$page resultSize:$pageSize){page{totalCount currentPage perPage}results{code color name supplierBrandName supplierCode supplierOwnFlag representationImage videoYn sellingPoint soldOutYn price{discountRate price wishPrice currencyIso formattedPrice formattedWishPrice symbol}bestProductYn stdCategoryLevel1 stdCategoryLevel2 stdCategoryLevel3}}}';
+
+/** GraphQL 응답 { data: { bestItems: { results[] } } } → parseKolonmall 과 같은 모양의 상품 배열 */
+export function parseKolonmallGraphql(text) {
+  const d = JSON.parse(text);
+  const list = d?.data?.bestItems?.results;
+  if (!Array.isArray(list)) return [];
+  return list.map(kolonmallRow).filter((x) => x.id && x.name && x.price > 0);
+}
+
+export async function loadKolonmallBest({ getTextFn = getText } = {}) {
+  const cap = capForSite('kolonmall');
+  try {
+    const r = await getTextFn(KOLONMALL_GRAPHQL_URL, {
+      'Content-Type': 'application/json; charset=utf-8', Accept: 'application/json',
+      Origin: 'https://www.kolonmall.com', Referer: 'https://www.kolonmall.com/View/Best',
+    }, 'POST', JSON.stringify({ operationName: 'bestItems', variables: { page: 1, pageSize: 300 }, query: KOLONMALL_BEST_QUERY }));
+    if (r?.status === 200) {
+      const items = parseKolonmallGraphql(r.text);
+      if (items.length) return items.slice(0, cap).map((it, i) => ({ ...it, rank: i + 1 }));
+    }
+  } catch { /* GraphQL 실패 → 아래 HTML 폴백 */ }
+  const r = await getTextFn('https://www.kolonmall.com/View/Best', { Accept: 'text/html' });
+  if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+  const items = parseKolonmall(r.text);
+  if (!items.length) throw new Error('파싱 결과 0건');
+  return items.slice(0, cap).map((it, i) => ({ ...it, rank: i + 1 }));
+}
+
+/** ABC마트 랭킹 탭 분할 — tabGbn·searchType 조합 4개 (rowsPerPage 는 서버가 무시 · R/S 실시간 판매 랭킹은 90건) */
+export const ABCMART_RANK_TABS = [
+  ['R', 'V'], // 실시간 · 많이 본 상품 (기본 40건)
+  ['W', 'P'], // 주간 · 온라인 BEST (40건)
+  ['M', 'P'], // 월간 · 온라인 BEST (40건)
+  ['R', 'S'], // 실시간 · 판매 랭킹 (90건)
+];
+export async function loadAbcmartPaged({ getTextFn = getText } = {}) {
+  const cap = capForSite('abcmart');
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < ABCMART_RANK_TABS.length; i++) {
+    if (i > 0) await sleep(DELAY_MS);
+    const [tabGbn, searchType] = ABCMART_RANK_TABS[i];
+    const url = `https://abcmart.a-rt.com/display/ranking/list?tabGbn=${tabGbn}&searchType=${searchType}&searchChnnlNo=10001&genderGbnCode=&ctgrNo=&rowsPerPage=40`;
+    let r = null;
+    try {
+      r = await getTextFn(url, { Referer: 'https://abcmart.a-rt.com/display/ranking/main?searchChnnlNo=10001&tabGbn=R&searchType=V&rowsPerPage=40', Accept: 'text/html' });
+    } catch (e) { if (i === 0) throw e; continue; }
+    if (!r || r.status !== 200) { if (i === 0) throw new Error(`HTTP ${r?.status || 0}`); continue; }
+    for (const it of parseAbcmart(r.text)) { if (seen.has(it.id)) continue; seen.add(it.id); out.push(it); }
+    if (i === 0 && !out.length) throw new Error('파싱 결과 0건');
+    if (out.length >= cap) break;
   }
   if (!out.length) throw new Error('파싱 결과 0건');
   return out.slice(0, cap).map((it, i) => ({ ...it, rank: i + 1 }));
@@ -1342,21 +1454,13 @@ export const SITES = [
   },
   {
     id: '29cm', name: '29CM', group: '패션',
-    // v1.5.1: limit=100 은 서버 상한 → offset=0·100 두 페이지만 (200건)
+    // v1.5.2: 전체 베스트 + 여성가방(269100100) · 여성슈즈(270100100) · 뷰티(266100100) · 주방/생활(292100100) — 5요청 · 중복 제거 · 최대 480건
     async load() { return load29cmPaged(); },
   },
   {
     id: 'wconcept', name: 'W컨셉', group: '패션',
-    async load() {
-      const r = await getText('https://gw-front.wconcept.co.kr/display/api/best/v1/product', {
-        'Content-Type': 'application/json; charset=utf-8',
-        'DISPLAY-API-KEY': WCONCEPT_KEY,
-        Origin: 'https://display.wconcept.co.kr',
-        Referer: 'https://display.wconcept.co.kr/',
-      }, 'POST', JSON.stringify({ domain: 'WOMEN', genderType: 'all', dateType: 'daily', ageGroup: 'all', depth1Code: 'ALL', depth2Code: 'ALL', pageSize: 200, pageNo: 1 }));
-      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseWconcept(r.text);
-    },
+    // v1.5.2: dateType 일간·주간·월간·실시간 4요청 (200건씩 · 중복 제거 약 388건 · 최대 400건)
+    async load() { return loadWconceptPaged(); },
   },
   {
     id: 'nike', name: '나이키', group: '패션',
@@ -1368,11 +1472,8 @@ export const SITES = [
   },
   {
     id: 'abcmart', name: 'ABC마트', group: '패션',
-    async load() {
-      const r = await getText('https://abcmart.a-rt.com/display/ranking/list?tabGbn=R&searchType=V&searchChnnlNo=10001&genderGbnCode=&ctgrNo=&rowsPerPage=40', { Referer: 'https://abcmart.a-rt.com/display/ranking/main?searchChnnlNo=10001&tabGbn=R&searchType=V&rowsPerPage=40', Accept: 'text/html' });
-      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseAbcmart(r.text);
-    },
+    // v1.5.2: 실시간(R/V) + 주간(W/P) + 월간(M/P) + 실시간 판매(R/S) 랭킹 4탭 — 4요청 · 중복 제거 약 189건 · 최대 200건
+    async load() { return loadAbcmartPaged(); },
   },
   {
     id: 'ssf', name: 'SSF샵', group: '패션',
@@ -1469,11 +1570,8 @@ export const SITES = [
   },
   {
     id: 'kolonmall', name: '코오롱몰', group: '패션',
-    async load() {
-      const r = await getText('https://www.kolonmall.com/View/Best', { Accept: 'text/html' });
-      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseKolonmall(r.text).slice(0, capForSite('kolonmall'));
-    },
+    // v1.5.2: 공개 GraphQL bestItems resultSize=300 1요청 (290건 전부) · 실패 시 기존 /View/Best HTML 폴백
+    async load() { return loadKolonmallBest(); },
   },
   {
     id: 'folderstyle', name: '폴더', group: '패션',
