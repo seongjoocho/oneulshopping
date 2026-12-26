@@ -10,6 +10,7 @@ import {
   parseDaiso, parseHmall, parseCjonstyle, parseHwahae, parseHalfclub, decodeDevalue, hmallImageUrl,
   parseEql, parseGsshop, parseShinsegae, parseNbkorea, parseKolonmall, parseFolderstyle, parseAuction,
   parseZigzag, zigzagDiagnostics, restoreCarriedRank, collect,
+  loadZigzag, fetchZigzagText, curlGetZigzag, parseZigzagCurlOutput,
   decodeBody, SITES,
   extractBrandFromName, normalizeDiscount, encodeFeed, decodeFeed,
 } from './collect.mjs';
@@ -449,6 +450,132 @@ test('zigzag: 직전 피드에 지그재그가 없고 0B 면 실패로 기록하
   } finally {
     zz.load = origLoad;
   }
+});
+
+/* ───────────── v1.4.2: 지그재그 curl 폴백 (Node fetch 0B → curl.exe) ───────────── */
+
+test('v1.4.2 zigzag: Node fetch 가 0B(HTTP 200)면 curl 폴백을 딱 1회 불러 실측 HTML 을 받아 파싱한다', async () => {
+  const html = fx('zigzag.html');
+  let curlCalls = 0;
+  const items = await loadZigzag({
+    getTextFn: async () => ({ status: 200, text: '' }),
+    curlFn: (url, opts) => {
+      curlCalls += 1;
+      assert.equal(url, 'https://zigzag.kr/categories/-1');
+      assert.equal(opts.headers.Accept, 'text/html,application/xhtml+xml');
+      return { status: 200, text: html, bytes: Buffer.byteLength(html), via: 'curl' };
+    },
+  });
+  assert.equal(curlCalls, 1);
+  assert.equal(items.length, 3);
+  assert.equal(items[0].id, '171834823');
+  assert.equal(items[0].price, 19430);
+});
+
+test('v1.4.2 zigzag: 정상 응답(HTTP 200 · 1,000자 이상)이면 curl 은 부르지 않는다', async () => {
+  const html = fx('zigzag.html');
+  assert.ok(html.trim().length >= 1000, '픽스처가 폴백 임계값보다 커야 한다');
+  let curlCalls = 0;
+  const r = await fetchZigzagText({
+    getTextFn: async () => ({ status: 200, text: html }),
+    curlFn: () => { curlCalls += 1; return { status: 200, text: '' }; },
+  });
+  assert.equal(curlCalls, 0);
+  assert.equal(r.via, 'fetch');
+  assert.equal(r.status, 200);
+  assert.equal(parseZigzag(r.text).length, 3);
+});
+
+test('v1.4.2 zigzag: 1,000자 미만 응답도 curl 로 폴백하고, curl 이 더 길지 않으면 원래 fetch 응답을 유지한다', async () => {
+  let curlCalls = 0;
+  const r = await fetchZigzagText({
+    getTextFn: async () => ({ status: 200, text: 'short' }),
+    curlFn: () => { curlCalls += 1; return { status: 200, text: '' }; },
+  });
+  assert.equal(curlCalls, 1);
+  assert.equal(r.via, 'fetch');
+  assert.equal(r.status, 200);
+  assert.equal(r.text, 'short');
+});
+
+test('v1.4.2 zigzag: fetch 가 던진 네트워크 오류는 curl 이 채우지 못하면 그대로 다시 던진다', async () => {
+  let curlCalls = 0;
+  await assert.rejects(
+    () => loadZigzag({
+      getTextFn: async () => { throw new Error('fetch failed'); },
+      curlFn: () => { curlCalls += 1; throw new Error('curl 없음'); },
+    }),
+    /fetch failed/,
+  );
+  assert.equal(curlCalls, 1);
+});
+
+test('v1.4.2 zigzag: fetch·curl 모두 0B 면 기존 e.skip(직전 목록 유지)으로 건너뛴다', async () => {
+  let curlCalls = 0;
+  await assert.rejects(
+    () => loadZigzag({
+      getTextFn: async () => ({ status: 200, text: '' }),
+      curlFn: () => { curlCalls += 1; return { status: 200, text: '', bytes: 0, via: 'curl' }; },
+    }),
+    (e) => {
+      assert.equal(e.skip, true);
+      assert.equal(e.status, 200);
+      assert.ok(String(e.message).includes('0B'), e.message);
+      return true;
+    },
+  );
+  assert.equal(curlCalls, 1);
+});
+
+test('v1.4.2 zigzag: curl 도 403 차단 페이지를 주면 채택하지 않고 기존처럼 0B skip(직전 목록 유지) 으로 남긴다', async () => {
+  await assert.rejects(
+    () => loadZigzag({
+      getTextFn: async () => ({ status: 200, text: '' }),
+      curlFn: () => ({ status: 403, text: '<html>Request blocked</html>', bytes: 30, via: 'curl' }),
+    }),
+    (e) => {
+      assert.equal(e.skip, true);
+      assert.equal(e.status, 200);
+      assert.ok(String(e.message).includes('0B'), e.message);
+      return true;
+    },
+  );
+});
+
+test('v1.4.2 zigzag: curlGetZigzag 는 curl.exe(win32)·-sS -L -m 20·UA·헤더로 실행하고 -w 상태 마커로 본문과 HTTP 상태를 분리한다', () => {
+  const html = '<html>' + '가'.repeat(40) + '</html>';
+  let seen = null;
+  const r = curlGetZigzag('https://zigzag.kr/categories/-1', {
+    bin: 'curl.exe',
+    exec: (bin, args, opts) => {
+      seen = { bin, args, opts };
+      return Buffer.concat([Buffer.from(html, 'utf8'), Buffer.from('\n__ZIGZAG_HTTP__200')]);
+    },
+  });
+  assert.equal(seen.bin, 'curl.exe');
+  assert.equal(seen.args[0], '-sS');
+  assert.equal(seen.args[2], '-m');
+  assert.equal(seen.args[3], '20');
+  assert.equal(seen.args[4], '-A');
+  assert.ok(String(seen.args[5]).startsWith('Mozilla/5.0'));
+  assert.ok(seen.args.includes('Accept-Language: ko-KR,ko;q=0.9'));
+  assert.ok(seen.args.includes('Accept: text/html,application/xhtml+xml'));
+  assert.ok(seen.args.includes('Referer: https://zigzag.kr/'));
+  assert.ok(seen.args.includes('-w'));
+  assert.ok(seen.args.includes('-w') && seen.args[seen.args.indexOf('-w') + 1].endsWith('__ZIGZAG_HTTP__%{http_code}'));
+  assert.equal(seen.args[seen.args.length - 1], 'https://zigzag.kr/categories/-1');
+  assert.ok(seen.opts.maxBuffer >= 8 * 1024 * 1024);
+  assert.equal(r.status, 200);
+  assert.equal(r.via, 'curl');
+  assert.equal(r.text, html);
+  assert.equal(r.bytes, Buffer.byteLength(html));
+});
+
+test('v1.4.2 zigzag: parseZigzagCurlOutput — 마커가 없거나 상태 코드가 없으면 null, 본문 끝 개행 하나만 떼어낸다', () => {
+  assert.equal(parseZigzagCurlOutput('no marker here'), null);
+  assert.equal(parseZigzagCurlOutput('x__ZIGZAG_HTTP__abc'), null);
+  assert.deepEqual(parseZigzagCurlOutput('abc\n__ZIGZAG_HTTP__403'), { status: 403, text: 'abc', bytes: 3 });
+  assert.deepEqual(parseZigzagCurlOutput('abc\n\n__ZIGZAG_HTTP__200'), { status: 200, text: 'abc\n', bytes: 4 });
 });
 
 test('v1.3.1 분류: 뉴발란스 모델코드·폴더(신발 랭킹) — 신발이 아우터·패딩으로 새지 않는다', () => {

@@ -2,6 +2,7 @@
 
 > 저장소: <https://github.com/seongjoocho/oneulshopping> · 웹앱: `app/` (정적 · 빌드 없음) · 수집기: `collector/` (Node 18+ 무의존성)
 > 22개 쇼핑몰의 **공개 인기 랭킹**에서 상품명·가격·순위·원문 링크만 모아, **품목별(패딩·아우터·니트·긴팔·바지·신발·뷰티·리빙·식품) 통합 순위**로 보여 주는 웹 MVP입니다.
+> **v1.4.2 (2026-12-26 · 수집기)**: **지그재그 curl 폴백** — 갤럭시북(국내 IP)에서 Node `fetch`(undici TLS 지문)가 지그재그 CloudFront 에서 `HTTP 200 · 0B` 를 받음(같은 네트워크 PowerShell `Invoke-WebRequest` 는 211,819B · 상품 326건) → 지그재그 전용으로 **Node fetch 먼저 → 응답이 1,000자 미만(또는 오류)이면 `curl.exe`(win32)/`curl` 로 같은 공개 페이지 1회 폴백**(`-sS -L -m 20 -A UA -H 'Accept-Language: ko-KR,ko;q=0.9' -H 'Accept: text/html,application/xhtml+xml'` · `-w` 로 HTTP 상태 마커 · `maxBuffer` 8MB · `execFileSync` 인자 배열 = 셸 없음) → 그래도 0B(해외 IP · GitHub Actions)면 기존 `e.skip=true` 그대로(직전 목록 유지). curl 이 403 차단 페이지를 주면 채택하지 않음 · 다른 21곳 무변경 · 단위 테스트 8개 추가(87 → 95).
 > **v1.4.1 (2026-12-26)**: **교차 프로모 필 + OG 카드 + 딥링크** — 헤더 바로 아래 얇은 Apple 톤 필 `🔥 오늘의탑 인기글 →`(https://oneultop.vercel.app/?utm_source=oneulshopping&utm_medium=cross_ribbon · 새 창 · 랭킹 탭에서만 · `html.os-app` 앱에서는 CSS로 숨김 · 데스크톱 ≥680px에서는 부제 `에펨 · 더쿠 · 클리앙 등 15곳` 노출) · `index.html`에 OpenGraph(`og:title`·`og:description`·`og:url`=`https://oneulshopping-app.vercel.app/`·`og:image`=`https://oneulshopping-app.vercel.app/icons/icon-512.png` 512×512·`og:type`) + `twitter:card=summary` · **딥링크** `?cat=`(패딩·아우터·니트·긴팔·바지·신발·기타·뷰티·리빙·식품·`all` 또는 대분류 `fashion`·`beauty`·`life`·`etc`) · `?sort=`(`score`·`popular`·`discount`·`rising`) · 해시(`#cat=knit&sort=rising`)도 동일 · 초기 로드에서 세션 복원보다 우선하고 localStorage 정렬 설정은 덮어쓰지 않음 · `?v=141`.
 > **v1.4.0 (2026-12-26)**: **22번째 쇼핑몰 지그재그 추가** — `zigzag.kr/categories/-1` 의 `__NEXT_DATA__` 안 `CnvProductCard` JSON(상품명·판매가·정가·할인율·리뷰·샵·이미지)을 중괄호 매칭으로 추출(따옴표 이스케이프·JSON 깨짐도 폴백) · **국내 IP(갤럭시북) 실측 20건** · 해외 IP 에서 CloudFront 가 `HTTP 200 · 0B` 만 돌려주면 **실패로 세지 않고 건너뛰고(skip) 직전 피드의 지그재그 상품을 유지** · 이어받은 상품의 `pct → rank·siteTotal` 복원(점수 0 으로 무너지던 버그 수정) · 제목·설명·매니페스트 `22곳` · `?v=140`.
 > **v1.3.3 (2026-12-26)**: **feed 브랜치 분리 — Vercel 배포 한도 0** — 피드 자동 커밋을 전용 `feed` 브랜치로 옮기고 `app/vercel.json` 에 `"git": {"deploymentEnabled": {"feed": false}}` 추가(피드 갱신은 재배포 없음) · 배포본은 `feed` raw 와 `main` raw 를 함께 받아 `generatedAt` 이 더 최신인 쪽을 읽는다(3초 타임아웃 → `./data/feed.json` 폴백 · localhost/파일/네이티브 `os-app` 은 로컬 우선 · `<html data-feed-branch="feed|main|local">`) · 워크플로는 `feed` 브랜치에만 커밋·푸시(`main` 커밋 0) · `?v=133`.
@@ -37,11 +38,11 @@
 | 19 | **코오롱몰** | HTML `/View/Best` Next.js RSC flight 안 `"bestItems":{...results[]}` JSON (중괄호 매칭 추출) | 100 | 1페이지 = 100건 / 전체 295건 · `wishPrice` = 정가 |
 | 20 | **폴더** | HTML `/shop/shopbrand.html?type=Y&xcode=013&mcode=001&page=N` (`li.item_list`) — 5페이지 | 97 | 신발 랭킹(한 페이지 20건) · 상대 이미지 → 절대 URL · `siteCategory=신발` |
 | 21 | **옥션** | HTML `corners.auction.co.kr/corner/categorybest.aspx` (**EUC-KR/ks_c_5601-1987 디코드** · `li.box_best-item-wrap` 200건 → 상위 100건) | 100 | 순위 없는 '맞춤 AI픽' 광고 블록 제외 · `content-type` charset 으로 자동 디코드 |
-| 22 | **지그재그** | HTML `zigzag.kr/categories/-1` (`__NEXT_DATA__` → `CnvProductCard` JSON · `__typename:CnvProductCardPrice` · `product_id` → `product{title,image.normal}` → `price{final_price,max_price,final_price_discount_rate}` → `review{count,"3,559",score}` → `shop.name`) | 20 | 실시간 상의 랭킹 1섹션 = 20건 · 상품 URL `https://zigzag.kr/catalog/products/{id}` · **국내 IP(갤럭시북) 실측** · 해외 IP CloudFront 0B 는 skip(직전 유지) |
+| 22 | **지그재그** | HTML `zigzag.kr/categories/-1` (`__NEXT_DATA__` → `CnvProductCard` JSON · `__typename:CnvProductCardPrice` · `product_id` → `product{title,image.normal}` → `price{final_price,max_price,final_price_discount_rate}` → `review{count,"3,559",score}` → `shop.name`) | 20 | 실시간 상의 랭킹 1섹션 = 20건 · 상품 URL `https://zigzag.kr/catalog/products/{id}` · **국내 IP(갤럭시북) 실측** · Node fetch 0B 면 curl 폴백 1회(v1.4.2) → 그래도 해외 IP CloudFront 0B 면 skip(직전 유지) |
 
 - **수집 원칙**: 1회 실행 시 몰당 요청 1회(폴더만 5페이지) · 요청 사이 1.2초 딜레이 · 25초 타임아웃 · 재시도 없음. 신규몰은 `NEW_MALL_CAP=100`으로 상위 100건까지만 저장(경량 유지 · feed.json 약 402KB / gzip 약 124KB).
 - **실패 처리**: 실패한 몰은 `sites[].ok=false` + `error` 를 기록하고, 직전 `feed.json` 의 그 몰 상품을 그대로 유지(없으면 0건 숨김). **가짜·샘플 카드 없음** (`totals.sample = 0`).
-- **건너뜀(skip) 처리 (지그재그)**: 해외 IP 에서 CloudFront 가 `HTTP 200 · 0B` 를 돌려주면 수집기가 `e.skip=true` 로 던져 `sites[]` 에 `skipped:true` · `ok:true` · `stale:true`(직전 목록 유지) 로 기록하고 **실패 수(`sitesFail`)에 넣지 않는다**. 직전 피드에 지그재그 상품이 있으면 그대로 이어받는다. 이어받은 상품은 `pct`(몰 안 백분위)로 `rank·siteTotal` 을 되살려 점수가 0 으로 무너지지 않는다(`restoreCarriedRank`). HTML 이 200B 이상인데 0건이면 실패로 기록하며 로그에 `CnvProductCardPrice·final_price·product_id·이스케이프` 진단 카운트를 남긴다.
+- **건너뜀(skip) 처리 (지그재그)**: Node `fetch` 가 0B(1,000자 미만)면 시스템 `curl`(win32 `curl.exe`)로 같은 공개 페이지를 딱 1회 다시 요청하고, HTTP 200 + fetch 보다 긴 본문일 때만 채택한다(`curlGetZigzag`). 그래도 해외 IP 에서 CloudFront 가 `HTTP 200 · 0B` 를 돌려주면 수집기가 `e.skip=true` 로 던져 `sites[]` 에 `skipped:true` · `ok:true` · `stale:true`(직전 목록 유지) 로 기록하고 **실패 수(`sitesFail`)에 넣지 않는다**. 직전 피드에 지그재그 상품이 있으면 그대로 이어받는다. 이어받은 상품은 `pct`(몰 안 백분위)로 `rank·siteTotal` 을 되살려 점수가 0 으로 무너지지 않는다(`restoreCarriedRank`). HTML 이 200B 이상인데 0건이면 실패로 기록하며 로그에 `CnvProductCardPrice·final_price·product_id·이스케이프` 진단 카운트를 남긴다.
 - **법적 안전**: 쇼핑몰 공식 로고(BI) 미사용 — 몰 이름은 **텍스트 배지**만. 썸네일은 각 몰 이미지 서버 주소를 그대로 불러옴(재호스팅 없음).
 
 ## 폴더 구조
@@ -64,10 +65,10 @@ work/oneulshopping/
 │  ├─ src/                         앱 전용 브리지 (native.js · ads.js · feed.js · native.css) — app/ 원본은 그대로
 │  └─ ios/                         Xcode 프로젝트 (Info.plist GADApplicationIdentifier · NSUserTrackingUsageDescription · AppIcon 1024)
 ├─ collector/
-│  ├─ collect.mjs                  22곳 파서 + 수집 실행 (CLI · EUC-KR 디코드 · 지그재그 CnvProductCard)
+│  ├─ collect.mjs                  22곳 파서 + 수집 실행 (CLI · EUC-KR 디코드 · 지그재그 CnvProductCard · curl 폴백)
 │  ├─ classify.mjs                 품목 자동 분류기
 │  ├─ ranking.mjs                  공정 종합 순위 + 교차 인기 매칭 + 정렬
-│  ├─ parsers.test.mjs             단위 테스트 87개 (node --test · 지그재그 9개 포함)
+│  ├─ parsers.test.mjs             단위 테스트 95개 (node --test · 지그재그 17개 포함)
 │  ├─ backfill.mjs                 v1.3 최초 배포용 rd(급상승 자리 수) 백필 스크립트
 │  └─ fixtures/                    실제 응답을 잘라 만든 테스트 픽스처 (388KB · 신규 7곳 포함)
 ├─ tools/capture_v141.py           Playwright 검증 20항목 (OG 메타 · 교차 프로모 필 390/1280 · os-app 숨김 · 딥링크 ?cat=·?sort=·# · 세션/localStorage 우선순위) + 스크린샷

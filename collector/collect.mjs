@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import { classify, visibleCategories } from './classify.mjs';
 import { markCross, computeScores, dedupeProducts, isBundleName, attachRankDeltas, GUIDE, WEIGHTS } from './ranking.mjs';
 
@@ -992,6 +993,94 @@ async function getText(url, headers = {}, method = 'GET', body = undefined) {
   return { status: res.status, text, finalUrl: res.url };
 }
 
+/* ── v1.4.2 지그재그 curl 폴백 ──
+ * 지그재그 CloudFront 는 Node(undici) TLS 지문에 HTTP 200 + 0B 를 준다.
+ * (갤럭시북 국내 IP 실측: PowerShell Invoke-WebRequest 211,819B · 상품 326건 / Node fetch 0B)
+ * 그래서 Node fetch 가 0B(또는 1,000자 미만)일 때만 표준 HTTP 클라이언트 curl(curl.exe on Windows)로
+ * 같은 공개 페이지를 딱 1회 다시 요청한다. (우회·위조 아님 · execFileSync 인자 배열이라 셸 없음 → 인젝션 없음)
+ * curl 도 0B(해외 IP · GitHub Actions)면 기존 e.skip 로직이 직전 목록을 그대로 지킨다. */
+const ZIGZAG_URL = 'https://zigzag.kr/categories/-1';
+const ZIGZAG_HEADERS = { Accept: 'text/html,application/xhtml+xml', Referer: 'https://zigzag.kr/' };
+const ZIGZAG_FALLBACK_BELOW = 1000; // 이 길이(trim) 미만이면 빈 응답으로 보고 curl 폴백
+const ZIGZAG_CURL_MARKER = '__ZIGZAG_HTTP__';
+const CURL_BIN = process.platform === 'win32' ? 'curl.exe' : 'curl';
+
+/** curl stdout 을 본문과 HTTP 상태로 분리 — `-w '\n__ZIGZAG_HTTP__%{http_code}'` 마커 기준 (마커 없으면 null) */
+export function parseZigzagCurlOutput(stdout) {
+  const buf = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? ''));
+  const idx = buf.lastIndexOf(Buffer.from(ZIGZAG_CURL_MARKER));
+  if (idx < 0) return null;
+  const code = (buf.subarray(idx + ZIGZAG_CURL_MARKER.length).toString('utf8').match(/\d{3}/) || [])[0];
+  if (!code) return null;
+  let body = buf.subarray(0, idx);
+  if (body.length && body[body.length - 1] === 0x0a) body = body.subarray(0, body.length - 1); // -w 앞 개행 제거
+  const text = decodeBody(body, '');
+  return { status: Number(code), text, bytes: body.length };
+}
+
+/** 시스템 curl 로 지그재그 공개 페이지 1회 요청 (동기 — 수집기는 사이트를 순서대로 돈다) */
+export function curlGetZigzag(url = ZIGZAG_URL, { headers = ZIGZAG_HEADERS, exec = execFileSync, bin = CURL_BIN } = {}) {
+  const args = [
+    '-sS', '-L', '-m', '20',
+    '-A', UA,
+    '-H', 'Accept-Language: ko-KR,ko;q=0.9',
+    '-H', `Accept: ${headers.Accept || 'text/html,application/xhtml+xml'}`,
+  ];
+  if (headers.Referer) args.push('-H', `Referer: ${headers.Referer}`);
+  args.push('-w', `\\n${ZIGZAG_CURL_MARKER}%{http_code}`, url);
+  const stdout = exec(bin, args, { timeout: TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true, encoding: 'buffer' });
+  const parsed = parseZigzagCurlOutput(stdout);
+  if (!parsed) throw new Error('curl 폴백: 응답 파싱 실패');
+  return { ...parsed, via: 'curl' };
+}
+
+/** 지그재그 페이지 텍스트 — Node fetch 먼저, 0B·과소 응답(또는 네트워크 오류)이면 curl 폴백 1회 */
+export async function fetchZigzagText({ url = ZIGZAG_URL, headers = ZIGZAG_HEADERS, getTextFn = getText, curlFn = curlGetZigzag } = {}) {
+  let firstErr = null;
+  let status = 0;
+  let text = '';
+  try {
+    const r = await getTextFn(url, headers);
+    status = Number(r?.status) || 0;
+    text = String(r?.text || '');
+  } catch (err) {
+    firstErr = err;
+  }
+  if (!firstErr && status === 200 && text.trim().length >= ZIGZAG_FALLBACK_BELOW) {
+    return { status, text, bytes: Buffer.byteLength(text), via: 'fetch' };
+  }
+  try {
+    const c = curlFn(url, { headers });
+    const ct = String(c?.text || '');
+    // curl 이 HTTP 200 + fetch 보다 긴 본문을 줄 때만 채택 — 403 차단 페이지 등은 채택하지 않고 원래의 0B(건너뜀)를 유지
+    if ((Number(c?.status) || 0) === 200 && ct.trim().length > text.trim().length) {
+      return { status: 200, text: ct, bytes: c?.bytes ?? Buffer.byteLength(ct), via: 'curl' };
+    }
+  } catch { /* curl 없음·실패 → 원래 fetch 결과(또는 오류) 그대로 기록 */ }
+  if (firstErr) throw firstErr;
+  return { status, text, bytes: Buffer.byteLength(text), via: 'fetch' };
+}
+
+/** 지그재그 수집 본체 — fetch(+curl 폴백) → 파싱. 그래도 0B 면 기존 e.skip(직전 목록 유지)으로 건너뛴다 */
+export async function loadZigzag({ url = ZIGZAG_URL, headers = ZIGZAG_HEADERS, getTextFn = getText, curlFn = curlGetZigzag } = {}) {
+  const r = await fetchZigzagText({ url, headers, getTextFn, curlFn });
+  if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+  const text = String(r.text || '');
+  if (text.trim().length < 200) {
+    // 해외 IP CloudFront: fetch·curl 모두 HTTP 200 + 0B — 실패로 세지 않고 이번만 건너뛴다(직전 피드의 지그재그 상품 유지)
+    const e = new Error(`빈 응답(${text.length}B · HTTP ${r.status}) — curl 폴백 후에도 0B · 해외 IP CloudFront 차단 · 국내 IP(갤럭시북)만 수집`);
+    e.skip = true;
+    e.status = r.status;
+    throw e;
+  }
+  const items = parseZigzag(text).slice(0, NEW_MALL_CAP);
+  if (!items.length) {
+    const d = zigzagDiagnostics(text);
+    throw new Error(`파싱 결과 0건 (${d.bytes}B · CnvProductCardPrice ${d.cardPrice} · final_price ${d.finalPrice} · product_id ${d.productId} · 이스케이프 ${d.escaped ? '예' : '아니오'})`);
+  }
+  return items;
+}
+
 const MUSINSA_HEADERS = { Referer: 'https://www.musinsa.com/', Origin: 'https://www.musinsa.com', Accept: 'application/json, text/plain, */*' };
 const WCONCEPT_KEY = 'VWmkUPgs6g2fviPZ5JQFQ3pERP4tIXv/J2jppLqSRBk=';
 
@@ -1184,26 +1273,11 @@ export const SITES = [
       return parseAuction(r.text).slice(0, NEW_MALL_CAP);
     },
   },
-  /* ── v1.4 신규: 지그재그 — CloudFront 200 0B(해외 IP 등)면 skip(직전 목록 유지), 국내 IP(갤럭시북) 실측 20건 ── */
+  /* ── v1.4 신규: 지그재그 — Node fetch 가 0B(undici TLS 지문)면 curl 폴백 1회(v1.4.2), 그래도 0B(해외 IP)면 skip(직전 목록 유지) ── */
   {
     id: 'zigzag', name: '지그재그', group: '패션',
     async load() {
-      const r = await getText('https://zigzag.kr/categories/-1', { Accept: 'text/html,application/xhtml+xml', Referer: 'https://zigzag.kr/' });
-      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      const text = String(r.text || '');
-      if (text.trim().length < 200) {
-        // 해외 IP CloudFront: HTTP 200 + 0B — 실패로 세지 않고 이번만 건너뛴다(직전 피드의 지그재그 상품 유지)
-        const e = new Error(`빈 응답(${text.length}B · HTTP ${r.status}) — 해외 IP CloudFront 차단 · 국내 IP(갤럭시북)만 수집`);
-        e.skip = true;
-        e.status = r.status;
-        throw e;
-      }
-      const items = parseZigzag(text).slice(0, NEW_MALL_CAP);
-      if (!items.length) {
-        const d = zigzagDiagnostics(text);
-        throw new Error(`파싱 결과 0건 (${d.bytes}B · CnvProductCardPrice ${d.cardPrice} · final_price ${d.finalPrice} · product_id ${d.productId} · 이스케이프 ${d.escaped ? '예' : '아니오'})`);
-      }
-      return items;
+      return loadZigzag();
     },
   },
 ];
