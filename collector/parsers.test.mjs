@@ -11,7 +11,8 @@ import {
   parseEql, parseGsshop, parseShinsegae, parseNbkorea, parseKolonmall, parseFolderstyle, parseAuction,
   parseZigzag, zigzagDiagnostics, restoreCarriedRank, collect,
   loadZigzag, fetchZigzagText, curlGetZigzag, parseZigzagCurlOutput,
-  decodeBody, SITES,
+  decodeBody, SITES, SITE_CAPS, TOTAL_CAP, capForSite,
+  parseHwahaeRanking, parseShinsegaeList, ZIGZAG_EXTRA_CATEGORIES,
   extractBrandFromName, normalizeDiscount, encodeFeed, decodeFeed,
 } from './collect.mjs';
 import { classify, visibleCategories, CATEGORY_IDS } from './classify.mjs';
@@ -1241,4 +1242,92 @@ test('v1.3 피드 형식: rd(상승 자리 수)·prevAt 이 encode/decode 라운
   old.products = old.products.map((r) => r.slice(0, 15));
   const oldDec = decodeFeed(old);
   assert.equal(oldDec.products[0].rankDelta, undefined);
+});
+
+/* ───────────── v1.5.1: 몰별 상한 확장 + 대량 수집 보호 ───────────── */
+
+test('v1.5.1 수집 상한: 몰별 SITE_CAPS 합계가 TOTAL_CAP(5,000) 이하이고 주요 몰 상한이 늘었다', () => {
+  const sum = Object.values(SITE_CAPS).reduce((a, b) => a + b, 0);
+  assert.ok(sum <= TOTAL_CAP, `${sum} <= ${TOTAL_CAP}`);
+  assert.equal(TOTAL_CAP, 5000);
+  assert.ok(SITE_CAPS.gsshop >= 200 && SITE_CAPS.auction >= 200 && SITE_CAPS.cjonstyle >= 300);
+  assert.ok(SITE_CAPS.daiso >= 500 && SITE_CAPS.musinsa >= 300 && SITE_CAPS.musinsa_beauty >= 300);
+  assert.ok(SITE_CAPS.kurly >= 300 && SITE_CAPS.ssf >= 180 && SITE_CAPS.zigzag >= 60);
+  assert.ok(SITE_CAPS.hwahae >= 50 && SITE_CAPS.shinsegae >= 90 && SITE_CAPS.eql >= 60);
+  assert.equal(capForSite('zigzag'), SITE_CAPS.zigzag);
+  assert.equal(capForSite('알수없는몰'), 200);
+  assert.deepEqual(ZIGZAG_EXTRA_CATEGORIES, ['623', '560']);
+});
+
+test('v1.5.1 화해 gateway 랭킹 JSON 파서: details → 상품 (goods 없으면 product.price)', () => {
+  const payload = {
+    meta: { pagination: { total_count: 50, page: 1, page_size: 50, count: 2 } },
+    data: { meta: {}, details: [
+      { product: { id: 1, name: '아쿠아 토너', image_url: 'https://img/1.jpg', price: 18000, review_count: 12, review_rating: 4.5 },
+        brand: { name: '브랜드A' }, goods: { id: 101, price: 16900, discount_rate: 10, image_url: 'https://img/g1.jpg' } },
+      { product: { id: 2, name: '세럼', image_url: 'https://img/2.jpg', price: 9900, review_count: 3, review_rating: 4.0 },
+        brand: { name: '브랜드B' }, goods: null },
+      { product: { id: 3, name: '', price: 1000 }, brand: {}, goods: null },
+    ] },
+  };
+  const items = parseHwahaeRanking(JSON.stringify(payload));
+  assert.equal(items.length, 2);
+  assert.equal(items[0].id, '1');
+  assert.equal(items[0].price, 16900);
+  assert.equal(items[0].originalPrice, Math.round(16900 / 0.9));
+  assert.equal(items[0].discountRate, 10);
+  assert.equal(items[0].url, 'https://www.hwahae.co.kr/goods/101');
+  assert.equal(items[0].brand, '브랜드A');
+  assert.equal(items[1].id, '2');
+  assert.equal(items[1].price, 9900);
+  assert.equal(items[1].url, 'https://www.hwahae.co.kr/products/2');
+  assert.deepEqual(items.map((x) => x.rank), [1, 2]);
+});
+
+test('v1.5.1 신세계라이브쇼핑 AJAX 랭킹 조각 파서: data-gtm-item-* 속성 → 상품', () => {
+  const html = `<input class="rankingPageInfo" data-current-page="2" data-total-page="5"><li>
+    <div class="goods_wrap gtm_list_item" data-gtm-item-id="1003446499" data-gtm-item-name="26FW 리버시블 플리스 집업 점퍼" data-gtm-item-brand="블루핏" data-gtm-item-index="21" data-gtm-item-price="79000.0">
+      <div class="goods_img"><a onclick="goPage('/display/detail/1003446499', this);"><img class="lazy" data-original="https://img.shinsegaetvshopping.com/1.png"></a></div>
+      <div class="goods_price"><span class="price"><em>79,000</em><i>원</i></span></div>
+    </div>
+  </li><li>
+    <div class="goods_wrap gtm_list_item" data-gtm-item-id="1007400607" data-gtm-item-name="두 번째 상품" data-gtm-item-brand="브랜드B" data-gtm-item-index="22" data-gtm-item-price="10000">
+      <div class="goods_price"><span class="price"><em>10,000</em><i>원</i></span></div>
+    </div>
+  </li>`;
+  const items = parseShinsegaeList(html);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].id, '1003446499');
+  assert.equal(items[0].rank, 21);
+  assert.equal(items[0].price, 79000);
+  assert.equal(items[0].brand, '블루핏');
+  assert.equal(items[0].name, '26FW 리버시블 플리스 집업 점퍼');
+  assert.equal(items[0].image, 'https://img.shinsegaetvshopping.com/1.png');
+  assert.equal(items[0].url, 'https://m.shinsegaetvshopping.com/display/detail/1003446499');
+  assert.equal(items[1].id, '1007400607');
+  assert.equal(items[1].price, 10000);
+  assert.deepEqual(parseShinsegaeList('<ul></ul>'), []);
+});
+
+test('v1.5.1 지그재그 extraCategories: 카테고리 페이지를 같은 폴백 규칙으로 추가 수집하고 중복을 지운다', async () => {
+  const base = fx('zigzag.html');
+  const extra = base.replaceAll('171834823', '999000111');
+  const seen = [];
+  const items = await loadZigzag({
+    extraCategories: ['623'],
+    getTextFn: async (url) => { seen.push(url); return { status: 200, text: url.endsWith('/623') ? extra : base }; },
+  });
+  assert.deepEqual(seen, ['https://zigzag.kr/categories/-1', 'https://zigzag.kr/categories/623']);
+  assert.equal(items.length, 4);
+  assert.equal(items[0].id, '171834823');
+  assert.ok(items.some((x) => x.id === '999000111'));
+  assert.deepEqual(items.map((x) => x.rank), [1, 2, 3, 4]);
+  // 추가 카테고리가 0B 면 그 카테고리만 건너뛰고 기본 20건(픽스처 3건)은 그대로
+  const fallback = await loadZigzag({
+    extraCategories: ['623'],
+    getTextFn: async (url) => (url.endsWith('/623') ? { status: 200, text: '' } : { status: 200, text: base }),
+    curlFn: () => ({ status: 200, text: '', bytes: 0 }),
+  });
+  assert.equal(fallback.length, 3);
+  assert.equal(fallback[0].id, '171834823');
 });

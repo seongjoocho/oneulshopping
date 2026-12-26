@@ -1,4 +1,4 @@
-// 오늘의쇼핑(오쇼) v1.5.0 — 프론트엔드 (무의존성 ES 모듈)
+// 오늘의쇼핑(오쇼) v1.5.1 — 프론트엔드 (무의존성 ES 모듈)
 // 데이터: 배포본은 GitHub feed 브랜치의 최신 app/data/feed.json(GitHub raw)과 main 브랜치 raw 를 함께 받아 generatedAt 이 더 최신인 쪽을 쓴다 — 둘 다 실패하면 ./data/feed.json 폴백 (수집기가 60분마다 갱신)
 // v1.2: 히어로 수동 스와이프 캐러셀(3장) · 3:4 사진 카드 그리드 · 2단 카테고리 시트
 // v1.2.1: 히어로 1번 슬라이드 상품은 그리드에서 제외(2위부터) · 1개뿐이면 1위 그대로
@@ -10,8 +10,9 @@
 // v1.4.1: 교차 프로모 필(오늘의탑 인기글 → · 앱 os-app 에서는 숨김) · 딥링크 ?cat=·?sort=(또는 #cat=·#sort=) 초기 로드 적용 · OpenGraph/Twitter 카드 메타(index.html)
 // v1.5.0: 2단 카테고리 확장(대분류 7개 → 소분류 → 아우터 세부유형) · 기존 name·brand·cat 만으로 클라이언트 분류(수집기/백엔드 변경 0)
 //         · 브랜드 필터(브랜드 > 가로 칩 ≥5건 상위 40개 + 검색 바텀시트 전체 브랜드 복수선택) · 딥링크 ?brand= · 3건 미만 분류는 자동 숨김 · ?v=150
+// v1.5.1: 대량 상품(3,000~5,000건) 성능 보호 — 브랜드 검색 시트 200개씩 더 보기(검색 시 200개부터) · 피드 원격 fetch 타임아웃 6초 · ?v=151
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -60,7 +61,8 @@ const GUIDE_CROSS = '같은 브랜드·상품이 2곳 이상 동시 인기';
 const GUIDE_RISING_FALLBACK = '이전 수집 기록이 없어 여러 몰 동시 인기·상위권 기준';
 const WEIGHTS = { pct: 0.62, discount: 0.18, review: 0.10, cross: 0.10 };
 const EAGER_COUNT = 24; // 첫 화면 그리드 24개는 즉시 로드 (정렬 전환 시 상단 카드도 바로 채운다)
-const PAGE = 60;
+const PAGE = 60; // 피드 그리드: 처음 60개만 그리고 '더 보기'로 60개씩 추가 (v1.5.1 — 3,000건+ 피드에서도 초기 렌더 가볍게)
+const BRAND_SHEET_PAGE = 200; // v1.5.1: 브랜드 시트(고유 브랜드 1,000개+)는 처음 200개 + '더 보기' (검색하면 전체에서 바로 찾음)
 const RISE_MIN = 3;      // 급상승 배지 최소 상승 폭(몰 안 순위 자리)
 const NEW_TOP_N = 10;    // 신규 진입 NEW 배지: 자기 몰 10위 안
 const TRAY_MAX = 3;      // 빠른 비교 트레이 최대 개수
@@ -101,6 +103,7 @@ let brandIndex = new Map();         // 브랜드 키 → { key, name, total }
 let brandsByCount = [];             // 전체 브랜드 건수순
 let catSheetMacro = 'all';
 let brandDraft = null;              // 브랜드 시트에서 편집 중인 Set
+let brandSheetLimit = BRAND_SHEET_PAGE; // v1.5.1: 브랜드 시트에 그려 둔 개수 (더 보기로 200씩 증가 · 시트를 열거나 검색어를 바꾸면 초기화)
 let hasDelta = false;              // feed 에 직전 스냅샷 비교(rd)가 있는지
 let siteTotalById = new Map();     // 몰 id → 몰 전체 건수 (급상승 비율·신규 상위권 판정)
 let press = null;                  // 롱프레스 추적
@@ -505,7 +508,7 @@ function buildCrossOffers() {
 const FEED_URL_LOCAL = './data/feed.json';
 const FEED_URL_REMOTE_FEED = 'https://raw.githubusercontent.com/seongjoocho/oneulshopping/feed/app/data/feed.json';
 const FEED_URL_REMOTE_MAIN = 'https://raw.githubusercontent.com/seongjoocho/oneulshopping/main/app/data/feed.json';
-const FEED_REMOTE_TIMEOUT_MS = 3000;
+const FEED_REMOTE_TIMEOUT_MS = 6000; // v1.5.1: 3,000건+ 피드(약 0.9MB · gzip 0.3MB)도 모바일에서 받도록 3초 → 6초
 
 function isLocalDev() {
   if (location.protocol === 'file:') return true;
@@ -1290,6 +1293,7 @@ function renderChips() {
 function openBrandSheet() {
   if (!feed) return;
   brandDraft = new Set(state.brands);
+  brandSheetLimit = BRAND_SHEET_PAGE;
   $('#brandSearch').value = '';
   renderBrandSheet();
   $('#brandSheet').hidden = false;
@@ -1302,20 +1306,22 @@ function closeBrandSheet() {
   brandDraft = null;
   document.body.classList.remove('sheet-open');
 }
-function brandSheetListHtml() {
+// v1.5.1: 고유 브랜드가 1,000개+여도 처음에는 BRAND_SHEET_PAGE(200)개만 그리고 나머지는 '더 보기' 또는 검색으로
+function brandSheetListHtml(counts) {
   const rawQ = String($('#brandSearch').value || '').trim();
   const q = rawQ.toLowerCase().replace(/\s+/g, '');
-  const counts = brandCountsLive();
+  const c = counts || brandCountsLive();
   const list = [...brandsByCount].sort((a, b) => {
-    const ca = counts.get(a.key) || 0, cb = counts.get(b.key) || 0;
+    const ca = c.get(a.key) || 0, cb = c.get(b.key) || 0;
     if (ca !== cb) return cb - ca;
     return b.total - a.total || a.name.localeCompare(b.name, 'ko');
   });
   const filtered = q ? list.filter((b) => (b.name.toLowerCase().replace(/\s+/g, '').includes(q) || b.key.replace(/\s+/g, '').includes(q))) : list;
   if (!filtered.length) return `<div class="brand-empty">'${esc(rawQ)}' 브랜드를 찾지 못했어요</div>`;
-  return filtered.map((b) => {
+  const shown = filtered.slice(0, brandSheetLimit);
+  const rows = shown.map((b) => {
     const on = !!(brandDraft && brandDraft.has(b.key));
-    const n = counts.get(b.key) || 0;
+    const n = c.get(b.key) || 0;
     const off = n === 0;
     return `<button class="brand-row ${on ? 'is-on' : ''} ${off ? 'is-off' : ''}" type="button" data-brand-key="${esc(b.key)}" aria-pressed="${on}" ${off ? 'aria-disabled="true" tabindex="-1"' : ''}>
       <span class="brand-check">${ICO_CHECK}</span>
@@ -1323,12 +1329,16 @@ function brandSheetListHtml() {
       <span class="brand-row-count">${off ? '이 카테고리 0개' : `${n.toLocaleString()}개`}</span>
     </button>`;
   }).join('');
+  if (filtered.length > shown.length) {
+    return rows + `<button class="brand-more-btn" type="button" data-brand-more>더 보기 <span>· ${(filtered.length - shown.length).toLocaleString()}개 남음</span></button>`;
+  }
+  return rows;
 }
 function renderBrandSheet() {
   if (!feed) return;
   const counts = brandCountsLive();
   $('#brandSheetDesc').textContent = `전체 ${brandsByCount.length}개 브랜드 · 지금 카테고리 ${counts.size}개 · 여러 개를 함께 고를 수 있어요.`;
-  $('#brandList').innerHTML = brandSheetListHtml();
+  $('#brandList').innerHTML = brandSheetListHtml(counts);
   const n = brandDraft ? brandDraft.size : state.brands.length;
   $('#brandApplyBtn').textContent = n ? `적용 (${n})` : '적용';
   $('#brandResetBtn').disabled = n === 0;
@@ -2050,6 +2060,8 @@ function bindEvents() {
   $('#brandSheetClose').addEventListener('click', closeBrandSheet);
   $('#brandSheet').addEventListener('click', (e) => {
     if (e.target === e.currentTarget) { closeBrandSheet(); return; }
+    const more = e.target.closest('[data-brand-more]');
+    if (more) { brandSheetLimit += BRAND_SHEET_PAGE; renderBrandSheet(); return; }
     const row = e.target.closest('[data-brand-key]');
     if (!row) return;
     const key = row.dataset.brandKey;
@@ -2060,7 +2072,7 @@ function bindEvents() {
     if (brandDraft.has(key)) brandDraft.delete(key); else brandDraft.add(key);
     renderBrandSheet();
   });
-  $('#brandSearch').addEventListener('input', renderBrandSheet);
+  $('#brandSearch').addEventListener('input', () => { brandSheetLimit = BRAND_SHEET_PAGE; renderBrandSheet(); });
   $('#brandApplyBtn').addEventListener('click', () => {
     if (brandDraft) state.brands = [...brandDraft];
     state.limit = PAGE;

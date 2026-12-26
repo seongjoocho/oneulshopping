@@ -1,7 +1,8 @@
-# 오늘의쇼핑 (오쇼) v1.5.0 — 22곳 인기 상품 품목별 통합 랭킹
+# 오늘의쇼핑 (오쇼) v1.5.1 — 22곳 인기 상품 품목별 통합 랭킹
 
 > 저장소: <https://github.com/seongjoocho/oneulshopping> · 웹앱: `app/` (정적 · 빌드 없음) · 수집기: `collector/` (Node 18+ 무의존성)
 > 22개 쇼핑몰의 **공개 인기 랭킹**에서 상품명·가격·순위·원문 링크만 모아, **품목별(패딩·아우터·니트·긴팔·바지·신발·뷰티·리빙·식품) 통합 순위**로 보여 주는 웹 MVP입니다.
+> **v1.5.1 (2026-12-27)**: **몰별 수집 상한 확장 + 대량 피드 성능 보호** — 1,452건 → **3,175건(22/22곳 · raw 870,910B · gzip 266KB)**. 몰별 상한 `SITE_CAPS`(합계 3,593 < `TOTAL_CAP` 5,000): GS샵·옥션 100→200(1회 응답 그대로) · CJ온스타일 50→284(size=400) · 다이소 30→500(cntPerPage=500) · 화해 20→50(gateway API `rankings/5102/details?page_size=50`) · 무신사·무신사 뷰티 100→300(`link.next` 2페이지) · SSF 60→180(여성 클릭+여성 판매+남성 클릭) · 컬리 96→288(3페이지) · EQL 30→60(WOMEN+MEN) · 신세계라이브쇼핑 30→90(AJAX 랭킹 2~4페이지) · 뉴발란스 28→84(cIdx 1385·1386·1387) · 지그재그 20→60(기본 상의 + 가방 623 + 스커트 560 · curl 폴백/skip 유지) · 옥션 EUC-KR·carry/skip·rd 로직 불변. 같은 몰 추가 요청은 최대 3회 · 요청 사이 1.2초 · 10페이지 이상 연속 호출 없음. 웹: 브랜드 검색 시트 **200개씩 더 보기**(고유 브랜드 1,098개 · 검색은 전체에서) · 그리드 60개 + 더 보기 그대로 · 원격 피드 타임아웃 3초→6초 · `APP_VERSION 1.5.1` · `?v=151`.
 > **v1.5.0 (2026-12-27)**: **2단 카테고리 확장 + 브랜드 필터** (기존 feed.json 의 name·brand·cat 만으로 클라이언트 분류 · 수집기·백엔드 변경 0 · 추가 크롤링 0) — 대분류 7개(전체·의류·슈즈·가방·모자·잡화·뷰티·라이프·푸드·기타) → 2번째 줄 **소분류 칩**(실시간 건수 표시 · 3건 이상만 · 빈 칸 0): 의류=아우터·니트·상의·바지·스커트·원피스·홈웨어·언더웨어 / 가방·모자·잡화=가방·모자·액세서리 / 뷰티=스킨케어·메이크업·클렌징·프래그런스·헤어·바디 / 슈즈=스니커즈·부츠·슬리퍼·샌들·로퍼·구두·기타 / 라이프·푸드=리빙·식품. **아우터**를 고르면 2번째 줄이 세부유형 칩(패딩·코트·자켓·점퍼·플리스·무스탕·바람막이·베스트 8개 · 우선순위 1개 배정 · 뒤로가기·아우터 전체)으로 전환 · 기존 `other` 중 가방·모자·액세서리·스커트·원피스·홈웨어·언더웨어·팬츠·니트·상의를 제목 키워드로 구출(티켓·발찌·플로피햇·주방·가구·가전 같은 0~2건 잡화는 칸 없음 · 남은 47건은 기타) · **브랜드 필터** 3번째 줄: 현재 카테고리 기준 5건 이상·건수순 상위 40개 칩(다중 선택·토글·선택 칩 항상 표시) + `브랜드 >`·`더보기` **브랜드 검색 시트**(전체 브랜드 600여 개 검색·복수 선택·건수 배지·초기화/적용 · 현재 카테고리 밖 브랜드는 '이 카테고리 0개' 비활성) + 브랜드 필터 중 `브랜드 미표기 상품(폴더 등)은 필터에서 제외돼요` 안내 + 1탭 `전체 초기화` · 하단 독 `카테고리` **2열 시트**(왼쪽 대분류 / 오른쪽 소분류+건수 · 의류는 아우터 세부유형까지 · 29CM식) · 딥링크 `?brand=`(쉼표 구분 다중) 추가, `?cat=`은 새 대분류·소분류·아우터 유형과 v1.4.1 키(padding·outer·knit·longsleeve·pants·shoes·other·beauty·living·food·fashion) 모두 지원 · 색상 도트 필터는 **제외**(제목 색상어 16% → 4/4 보류) · `?v=150`.
 > **v1.4.2 (2026-12-26 · 수집기)**: **지그재그 curl 폴백** — 갤럭시북(국내 IP)에서 Node `fetch`(undici TLS 지문)가 지그재그 CloudFront 에서 `HTTP 200 · 0B` 를 받음(같은 네트워크 PowerShell `Invoke-WebRequest` 는 211,819B · 상품 326건) → 지그재그 전용으로 **Node fetch 먼저 → 응답이 1,000자 미만(또는 오류)이면 `curl.exe`(win32)/`curl` 로 같은 공개 페이지 1회 폴백**(`-sS -L -m 20 -A UA -H 'Accept-Language: ko-KR,ko;q=0.9' -H 'Accept: text/html,application/xhtml+xml'` · `-w` 로 HTTP 상태 마커 · `maxBuffer` 8MB · `execFileSync` 인자 배열 = 셸 없음) → 그래도 0B(해외 IP · GitHub Actions)면 기존 `e.skip=true` 그대로(직전 목록 유지). curl 이 403 차단 페이지를 주면 채택하지 않음 · 다른 21곳 무변경 · 단위 테스트 8개 추가(87 → 95).
 > **v1.4.1 (2026-12-26)**: **교차 프로모 필 + OG 카드 + 딥링크** — 헤더 바로 아래 얇은 Apple 톤 필 `🔥 오늘의탑 인기글 →`(https://oneultop.vercel.app/?utm_source=oneulshopping&utm_medium=cross_ribbon · 새 창 · 랭킹 탭에서만 · `html.os-app` 앱에서는 CSS로 숨김 · 데스크톱 ≥680px에서는 부제 `에펨 · 더쿠 · 클리앙 등 15곳` 노출) · `index.html`에 OpenGraph(`og:title`·`og:description`·`og:url`=`https://oneulshopping-app.vercel.app/`·`og:image`=`https://oneulshopping-app.vercel.app/icons/icon-512.png` 512×512·`og:type`) + `twitter:card=summary` · **딥링크** `?cat=`(패딩·아우터·니트·긴팔·바지·신발·기타·뷰티·리빙·식품·`all` 또는 대분류 `fashion`·`beauty`·`life`·`etc`) · `?sort=`(`score`·`popular`·`discount`·`rising`) · 해시(`#cat=knit&sort=rising`)도 동일 · 초기 로드에서 세션 복원보다 우선하고 localStorage 정렬 설정은 덮어쓰지 않음 · `?v=141`.
@@ -14,34 +15,36 @@
 > **v1.1.1 (2026-12-25)**: 2차 재검수 잔여 결함 마감 — 발마칸(단독)→아우터, 토륨/세륨→패딩, 후드집업→아우터, 잠옷·파자마→기타, 헤드폰·시계→기타, 패딩·퀼팅 코트 7건→아우터, 같은 몰 색상 접미사(`- 블랙`·`(black)`)·리퍼브 표기 중복 제거(정품 우선), 묶음 상품 종합 점수 -12점 감점, 정렬별 가이드 문구 동적 전환, `feed.json` preload, 첫 화면 24개 eager·정렬 전환 시 상단 카드 즉시 로드, `?v=111`.
 > **v1.1 (2026-12-25)**: 교차 QA 치명·권장 결함 전수 수정 — 품목 분류기 전면 보강(아우터 탭 신설 · 오분류 0건 목표), 중복 제거(같은 URL·같은 몰 옵션), `N곳 인기` 교차 매칭 강화(같은 브랜드+핵심 토큰), 정가 없는 할인율 숨김, 묶음 상품(연합전/기획전/모음전) 할인순 감점, feed.json 508KB→265KB 경량화(열 기반) + 첫 화면 20개 eager·±600px 선로드, 정렬 배지 문구 일치, 설정 소비자 문구, 모바일 헤더 저장함 버튼 정리, 캐시 버스터 v=110.
 
-## 수집 대상 22곳 (2026-12-26 실측 · 22/22 성공 · 원본 1,500건 → 중복 정리 39건 제거 → 1,461건)
+## 수집 대상 22곳 (v1.5.1 · 2026-12-27 02:29 실측 · 22/22 성공 · 원본 3,271건 → 중복 정리 96건 제거 → 3,175건)
 
 | # | 몰 | 방식 | 수집 건수 | 비고 |
 |---|---|---|---|---|
-| 1 | 무신사 | JSON `api.musinsa.com/api2/hm/web/v5/pans/ranking?storeCode=musinsa&subPan=product` | 101 | Referer/Origin 헤더 필요 |
-| 2 | 무신사 뷰티 | 위와 같은 API `storeCode=beauty` | 102 | |
-| 3 | 29CM | JSON `recommend-api.29cm.co.kr/api/v4/best/items?categoryList=100100100&periodSort=NOW&limit=100` | 100 | |
-| 4 | W컨셉 | `POST gw-front.wconcept.co.kr/display/api/best/v1/product` + 공개 `DISPLAY-API-KEY` 헤더 | 200 | |
+| 1 | 무신사 | JSON `api.musinsa.com/api2/hm/web/v5/pans/ranking?storeCode=musinsa&subPan=product` + `link.next` 2페이지 | 300 | 최대 3요청 · Referer/Origin 헤더 필요 |
+| 2 | 무신사 뷰티 | 위와 같은 API `storeCode=beauty` + `link.next` 2페이지 | 300 | 최대 3요청 |
+| 3 | 29CM | JSON `recommend-api.29cm.co.kr/api/v4/best/items?categoryList=100100100&periodSort=NOW&limit=100` | 100 | `limit=100` 서버 상한 · `offset=100` 은 같은 목록이라 100 유지 |
+| 4 | W컨셉 | `POST gw-front.wconcept.co.kr/display/api/best/v1/product` + 공개 `DISPLAY-API-KEY` 헤더 | 200 | `pageNo` 추가 페이지는 빈 응답 → 200 유지 |
 | 5 | 나이키 KR | HTML `__NEXT_DATA__` (`/kr/w/best-sellers-76m50`) | 24 | 총 564건 중 1페이지 |
-| 6 | ABC마트 | HTML 조각 `/display/ranking/list?tabGbn=R&searchType=V&searchChnnlNo=10001&rowsPerPage=40` | 40 | |
-| 7 | SSF샵 | HTML `/ranking?...` (`li.god-item`) | 60 | |
+| 6 | ABC마트 | HTML 조각 `/display/ranking/list?tabGbn=R&searchType=V&searchChnnlNo=10001&rowsPerPage=40` | 40 | `rowsPerPage`·`page` 파라미터는 서버가 무시 |
+| 7 | SSF샵 | HTML `/ranking?...` (`li.god-item`) | 60 → **180** | 여성 클릭랭킹 + 여성 판매랭킹 + 남성 클릭랭킹 (3요청 · 중복 정리 후 약 132) |
 | 8 | SSG닷컴 | HTML `__NEXT_DATA__` (`/page/pc/ranking.ssg`) | 40 | |
-| 9 | 컬리 | JSON `api.kurly.com/collection/v2/home/sites/market/product-collections/market-best-logic/products?sort_type=4&page=1&per_page=96` | 96 | |
-| 10 | 다이소몰 | JSON `/ssn/search/GoodsBestSale?period=D&pageNum=1&cntPerPage=30` | 30 | 이미지 `cdn.daisomall.co.kr` |
-| 11 | 현대Hmall | HTML `__NEXT_DATA__` (`/md/dpa/searchSectItem?sectId=2838312`) | 36~40 | `bestRealList` + `bestCartItemList` 중복 제거 |
-| 12 | CJ온스타일 | JSON `display-frontapi.cjonstyle.com/rank/list?ctgId=G00011&rankTpCd=c016&size=50&pmType=PC` | 50 | |
-| 13 | 화해 | HTML `__NEXT_DATA__` (`/rankings`) | 20 | 기본 '급상승' |
+| 9 | 컬리 | JSON `api.kurly.com/collection/v2/home/sites/market/product-collections/market-best-logic/products?sort_type=4&page=1..3&per_page=96` | **288** | 3요청 |
+| 10 | 다이소몰 | JSON `/ssn/search/GoodsBestSale?period=D&pageNum=1&cntPerPage=500` | **490** | 1회 응답 500건(중복 정리 후 490) · 이미지 `cdn.daisomall.co.kr` |
+| 11 | 현대Hmall | HTML `__NEXT_DATA__` (`/md/dpa/searchSectItem?sectId=2838312`) | 40 | `bestRealList` + `bestCartItemList` 중복 제거 |
+| 12 | CJ온스타일 | JSON `display-frontapi.cjonstyle.com/rank/list?ctgId=G00011&rankTpCd=c016&size=400&pmType=PC` | **284** | 서버가 돌려주는 최대치(size 600+ 도 284) |
+| 13 | 화해 | JSON `gateway.hwahae.co.kr/v14/rankings/5102/details?page=1&page_size=50` (실패 시 기존 HTML `/rankings` 폴백) | **50** | 기본 '카테고리 전체' 랭킹 50건 |
 | 14 | 하프클럽 | HTML `__NUXT_DATA__` (devalue 평탄 배열 직접 디코딩) | 100 | `/best` → `/best/product?interval=24` |
-| 15 | **EQL(한섬)** | HTML `/display/snbList` (`a.link_wrap.go-product-detail` · 주석 가격 무시) | 30 | 이번 주 베스트 10 + MD'S PICK 10 + EQUAL 우먼 10 · 원본 30건 중 중복 정리 |
-| 16 | **GS샵** | HTML `with.gsshop.com/main/V2/ranking?mseq=W00656` (`article.prd-item` 200건 → 상위 100건) | 100 | 평점·상품평 포함 · 원가 없는 상품은 할인율 0 |
-| 17 | **신세계라이브쇼핑** | HTML `m.shinsegaetvshopping.com/category/ranking?viewType=` (`goPage('/display/detail/{id}')` · `.rank_num`) | 30 | 실시간 랭킹 · 브랜드명 `strong.goods__name-brand` |
-| 18 | **뉴발란스 KR** | HTML `/product/featuredList.action?cIdx=1385&cateGrpCode=250100` (`.prdName_name` · `data-style`/`data-color`) | 28 | 상품 id = `style-color` · `productDetail.action` 링크 |
-| 19 | **코오롱몰** | HTML `/View/Best` Next.js RSC flight 안 `"bestItems":{...results[]}` JSON (중괄호 매칭 추출) | 100 | 1페이지 = 100건 / 전체 295건 · `wishPrice` = 정가 |
-| 20 | **폴더** | HTML `/shop/shopbrand.html?type=Y&xcode=013&mcode=001&page=N` (`li.item_list`) — 5페이지 | 97 | 신발 랭킹(한 페이지 20건) · 상대 이미지 → 절대 URL · `siteCategory=신발` |
-| 21 | **옥션** | HTML `corners.auction.co.kr/corner/categorybest.aspx` (**EUC-KR/ks_c_5601-1987 디코드** · `li.box_best-item-wrap` 200건 → 상위 100건) | 100 | 순위 없는 '맞춤 AI픽' 광고 블록 제외 · `content-type` charset 으로 자동 디코드 |
-| 22 | **지그재그** | HTML `zigzag.kr/categories/-1` (`__NEXT_DATA__` → `CnvProductCard` JSON · `__typename:CnvProductCardPrice` · `product_id` → `product{title,image.normal}` → `price{final_price,max_price,final_price_discount_rate}` → `review{count,"3,559",score}` → `shop.name`) | 20 | 실시간 상의 랭킹 1섹션 = 20건 · 상품 URL `https://zigzag.kr/catalog/products/{id}` · **국내 IP(갤럭시북) 실측** · Node fetch 0B 면 curl 폴백 1회(v1.4.2) → 그래도 해외 IP CloudFront 0B 면 skip(직전 유지) |
+| 15 | **EQL(한섬)** | HTML `/display/snbList` + `/display/snbList?categoryNumber=EQLA02` | 30 → **60** | WOMEN 30 + MEN 30 (2요청 · 중복 정리 후 43) |
+| 16 | **GS샵** | HTML `with.gsshop.com/main/V2/ranking?mseq=W00656` (`article.prd-item` 200건 → 상위 200건) | 100 → **200** | 1회 응답 그대로 · 평점·상품평 포함 |
+| 17 | **신세계라이브쇼핑** | HTML `m.shinsegaetvshopping.com/category/ranking?viewType=` + AJAX `/category/ranking-goods?bannerCode=1146139&currentPage=2..4` | 30 → **90** | 초기 30 + AJAX 2~4페이지(페이지당 20) · `data-gtm-item-*` 속성 파싱 |
+| 18 | **뉴발란스 KR** | HTML `/product/featuredList.action?cIdx=1385·1386·1387&cateGrpCode=250100` | 28 → **84** | 3요청 (베스트 + 가방 등 카테고리 2종) |
+| 19 | **코오롱몰** | HTML `/View/Best` Next.js RSC flight 안 `"bestItems":{...results[]}` JSON (중괄호 매칭 추출) | 100 | 1페이지 = 100건(중복 정리 후 89) · `?page=2` 는 같은 목록 |
+| 20 | **폴더** | HTML `/shop/shopbrand.html?type=Y&xcode=013&mcode=001&page=N` (`li.item_list`) — 5페이지 | 97 | 신발 랭킹(한 페이지 20건) · **6페이지부터 0건이라 97이 최대** |
+| 21 | **옥션** | HTML `corners.auction.co.kr/corner/categorybest.aspx` (**EUC-KR/ks_c_5601-1987 디코드** · `li.box_best-item-wrap` 200건 → 상위 200건) | 100 → **200** | 순위 없는 '맞춤 AI픽' 광고 블록 제외 · `content-type` charset 으로 자동 디코드 |
+| 22 | **지그재그** | HTML `zigzag.kr/categories/-1` + 카테고리 `623`(가방)·`560`(스커트) (`__NEXT_DATA__` → `CnvProductCard` JSON) | 20 → **60** | 3요청 · 각 페이지 20건(상의/가방/스커트) · Node fetch 0B 면 curl 폴백 1회(v1.4.2) → 그래도 0B 면 skip(직전 유지) |
 
-- **수집 원칙**: 1회 실행 시 몰당 요청 1회(폴더만 5페이지) · 요청 사이 1.2초 딜레이 · 25초 타임아웃 · 재시도 없음. 신규몰은 `NEW_MALL_CAP=100`으로 상위 100건까지만 저장(경량 유지 · feed.json 약 402KB / gzip 약 124KB).
+- **수집 원칙 (v1.5.1)**: 몰별 상한은 `SITE_CAPS` (합계 3,593 ≤ `TOTAL_CAP` 5,000 — 5,000건을 넘으면 종합 점수 상위 5,000건만 유지). 1회 응답에 상품이 많은 몰은 cap 만 올리고, 페이지·카테고리 파라미터가 통하는 몰만 **최대 3회**(폴더 5페이지) 추가 요청 · 요청 사이 1.2초 딜레이 · 25초 타임아웃 · 재시도 없음 · 같은 몰 10페이지 이상 연속 호출 없음. 2026-12-27 실측 feed.json **870,910B / gzip 266,098B** (3,175건).
+- **확장 실측 메모**: 29CM(`offset=100` 같은 목록) · W컨셉(`pageNo=2` 빈 응답) · ABC마트(페이지 파라미터 무시) · 나이키(`pageData.next` 는 caller-id 헤더 필요) · 폴더(6페이지부터 0건) · 코오롱몰(`?page=2` 같은 목록)은 서버가 추가 페이지를 주지 않아 현 수량이 최대.
+- **해외 IP(AWS) vs 국내 IP(갤럭시북)**: 2026-12-27 02:26 KST AWS 실측에서 지그재그·뉴발란스 모두 200 OK(지그재그 210KB · 60건) — 지그재그가 CloudFront 0B 로 막히면 기존 skip 으로 직전 60건을 유지한다. 해외 IP에서 막히면 0건으로 줄지 않는다.
 - **실패 처리**: 실패한 몰은 `sites[].ok=false` + `error` 를 기록하고, 직전 `feed.json` 의 그 몰 상품을 그대로 유지(없으면 0건 숨김). **가짜·샘플 카드 없음** (`totals.sample = 0`).
 - **건너뜀(skip) 처리 (지그재그)**: Node `fetch` 가 0B(1,000자 미만)면 시스템 `curl`(win32 `curl.exe`)로 같은 공개 페이지를 딱 1회 다시 요청하고, HTTP 200 + fetch 보다 긴 본문일 때만 채택한다(`curlGetZigzag`). 그래도 해외 IP 에서 CloudFront 가 `HTTP 200 · 0B` 를 돌려주면 수집기가 `e.skip=true` 로 던져 `sites[]` 에 `skipped:true` · `ok:true` · `stale:true`(직전 목록 유지) 로 기록하고 **실패 수(`sitesFail`)에 넣지 않는다**. 직전 피드에 지그재그 상품이 있으면 그대로 이어받는다. 이어받은 상품은 `pct`(몰 안 백분위)로 `rank·siteTotal` 을 되살려 점수가 0 으로 무너지지 않는다(`restoreCarriedRank`). HTML 이 200B 이상인데 0건이면 실패로 기록하며 로그에 `CnvProductCardPrice·final_price·product_id·이스케이프` 진단 카운트를 남긴다.
 - **법적 안전**: 쇼핑몰 공식 로고(BI) 미사용 — 몰 이름은 **텍스트 배지**만. 썸네일은 각 몰 이미지 서버 주소를 그대로 불러옴(재호스팅 없음).
@@ -54,7 +57,7 @@ work/oneulshopping/
 ├─ app/                            웹앱 (정적, Vercel Root Directory)
 │  ├─ index.html                   단일 화면 (헤더 · 품목 칩 · 정렬 바 · 피드 · 글래스 독 · 쇼핑몰 시트)
 │  ├─ css/styles.css               Apple·Toss 미니멀 (라이트/다크 · 1px 헤어라인 · 26/20/16 라운드)
-│  ├─ js/app.js                    필터/정렬/저장함/최근 본/공유/테마/몰 시트/↑↓ 유리 버튼/딥링크 (?cat=·?brand=·?sort=) · 2단 카테고리 분류기 · 브랜드 필터 (v1.5.0 · 피드는 feed·main raw 중 최신 + 로컬 폴백)
+│  ├─ js/app.js                    필터/정렬/저장함/최근 본/공유/테마/몰 시트/↑↓ 유리 버튼/딥링크 (?cat=·?brand=·?sort=) · 2단 카테고리 분류기 · 브랜드 필터 · 대량 피드 성능 보호 (v1.5.1 · 피드는 feed·main raw 중 최신 + 로컬 폴백)
 │  ├─ vercel.json                  Vercel ignoreCommand(피드만 바뀐 커밋 재빌드 생략) + git.deploymentEnabled.feed=false(feed 브랜치 자동 배포 끔)
 │  ├─ data/feed.json               수집 결과 (수집기가 갱신 · 배포본에서는 오프라인/실패 폴백용)
 │  ├─ fonts/PretendardVariable.woff2
@@ -69,9 +72,10 @@ work/oneulshopping/
 │  ├─ collect.mjs                  22곳 파서 + 수집 실행 (CLI · EUC-KR 디코드 · 지그재그 CnvProductCard · curl 폴백)
 │  ├─ classify.mjs                 품목 자동 분류기
 │  ├─ ranking.mjs                  공정 종합 순위 + 교차 인기 매칭 + 정렬
-│  ├─ parsers.test.mjs             단위 테스트 95개 (node --test · 지그재그 17개 포함)
+│  ├─ parsers.test.mjs             단위 테스트 99개 (node --test · 지그재그 17개 + v1.5.1 상한·화해·신세계 AJAX 4개 포함)
 │  ├─ backfill.mjs                 v1.3 최초 배포용 rd(급상승 자리 수) 백필 스크립트
 │  └─ fixtures/                    실제 응답을 잘라 만든 테스트 픽스처 (388KB · 신규 7곳 포함)
+├─ tools/capture_v151.py           Playwright 검증 27항목 (3,000건+ 대량 피드 · 초기 60개 + 더 보기 · 브랜드 시트 200개 더 보기/검색 · 부족 품목 증가 · 회귀 · 다크모드 · 390px · 오류 0) + v1.5.1 스크린샷 6장
 ├─ tools/capture_v150.py           Playwright 검증 92항목 (라이브 feed 브랜치 22/22 · 대분류→소분류→아우터 유형 · 브랜드 칩/검색 시트 · 2열 카테고리 시트 · 딥링크 ?cat=·?brand=·?sort= · 회귀) + v1.5.0 스크린샷 4장
 ├─ tools/capture_v141.py           Playwright 검증 20항목 (OG 메타 · 교차 프로모 필 390/1280 · os-app 숨김 · 딥링크 ?cat=·?sort=·# · 세션/localStorage 우선순위) + 스크린샷
 ├─ tools/capture_v131.py           Playwright 검증 170항목 + v1.3.1 화면 스크린샷 (22malls · 지그재그 · auction · v1.3 이하 회귀 포함 · 버전은 app.js 에서 읽음)
@@ -101,16 +105,17 @@ node collector/collect.mjs --only=zigzag            # 지그재그만 갱신 (�
 node collector/collect.mjs --dry                   # 저장 없이 요약만
 
 # 단위 테스트
-node --test collector/parsers.test.mjs             # 87 tests
+node --test collector/parsers.test.mjs             # 99 tests
 node --test mobile/test/mobile.test.mjs            # 10 tests (모바일 브리지 상성)
 
 # 로컬 화면
 python3 -m http.server 8765 --directory app        # http://127.0.0.1:8765/
 
-# Playwright 검증 + 스크린샷 (v1.4.1 · 22곳 · 회귀)
+# Playwright 검증 + 스크린샷 (v1.5.1 · 3,175건 대량 피드 · 브랜드 시트 더 보기)
+LD_LIBRARY_PATH=/workspace/.chromelibs/usr/lib/x86_64-linux-gnu python3 tools/capture_v151.py
+# 이전 버전 회귀용
+LD_LIBRARY_PATH=/workspace/.chromelibs/usr/lib/x86_64-linux-gnu python3 tools/capture_v150.py
 LD_LIBRARY_PATH=/workspace/.chromelibs/usr/lib/x86_64-linux-gnu python3 tools/capture_v131.py
-# v1.4.1 신규 기능만 빠르게 (OG 메타 · 교차 프로모 필 · 딥링크)
-LD_LIBRARY_PATH=/workspace/.chromelibs/usr/lib/x86_64-linux-gnu python3 tools/capture_v141.py
 ```
 
 ## 품목 분류 (`collector/classify.mjs` · v1.1)

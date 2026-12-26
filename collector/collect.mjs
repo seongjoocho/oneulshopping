@@ -454,31 +454,44 @@ export function parseCjonstyle(text) {
   }).filter((x) => x.name && x.price > 0);
 }
 
+/** 화해 — rankingDetails 1건 → 피드 원본 상품 */
+function hwahaeItem(x, i) {
+  const p = x.product || {};
+  const g = x.goods;
+  const price = g ? toNum(g.price) : toNum(p.price);
+  const rate = g ? intOrNull(g.discount_rate) || 0 : 0;
+  const original = g && rate > 0 ? Math.round(price / (1 - rate / 100)) : null;
+  return {
+    id: String(p.id),
+    rank: i + 1,
+    brand: x.brand?.name || '',
+    name: p.name || '',
+    price,
+    originalPrice: original && original > price ? original : null,
+    discountRate: rate,
+    image: (g && g.image_url) || p.image_url || '',
+    url: g ? `https://www.hwahae.co.kr/goods/${g.id}` : `https://www.hwahae.co.kr/products/${p.id}`,
+    reviewCount: intOrNull(p.review_count),
+    rating: floatOrNull(p.review_rating),
+    siteCategory: '뷰티',
+  };
+}
+function mapHwahaeDetails(det) {
+  return (det || []).map(hwahaeItem).filter((x) => x.name && x.price > 0);
+}
+
 /** 화해 — /rankings __NEXT_DATA__ (rankingProducts.data.details) */
 export function parseHwahae(html) {
   const d = extractNextData(html);
   const det = d?.props?.pageProps?.rankingProducts?.data?.details || [];
-  return det.map((x, i) => {
-    const p = x.product || {};
-    const g = x.goods;
-    const price = g ? toNum(g.price) : toNum(p.price);
-    const rate = g ? intOrNull(g.discount_rate) || 0 : 0;
-    const original = g && rate > 0 ? Math.round(price / (1 - rate / 100)) : null;
-    return {
-      id: String(p.id),
-      rank: i + 1,
-      brand: x.brand?.name || '',
-      name: p.name || '',
-      price,
-      originalPrice: original && original > price ? original : null,
-      discountRate: rate,
-      image: (g && g.image_url) || p.image_url || '',
-      url: g ? `https://www.hwahae.co.kr/goods/${g.id}` : `https://www.hwahae.co.kr/products/${p.id}`,
-      reviewCount: intOrNull(p.review_count),
-      rating: floatOrNull(p.review_rating),
-      siteCategory: '뷰티',
-    };
-  }).filter((x) => x.name && x.price > 0);
+  return mapHwahaeDetails(det);
+}
+
+/** 화해 — gateway.hwahae.co.kr/v14/rankings/{id}/details?page=1&page_size=50 (v1.5.1 · 20 → 50건) */
+export function parseHwahaeRanking(text) {
+  const d = JSON.parse(text);
+  const det = d?.data?.details || d?.data?.data?.details || [];
+  return mapHwahaeDetails(det);
 }
 
 /** 하프클럽 — /best → /best/product?interval=24 __NUXT_DATA__ (devalue) */
@@ -978,7 +991,23 @@ function extractZigzagCards(s) {
 
 /* ───────────── 사이트 정의 (22곳) ───────────── */
 
-const NEW_MALL_CAP = 100; // 신규 몰은 몰당 상위 100건까지만 — feed.json 경량 유지
+/* ── v1.5.1 몰별 수집 상한 (2026-12-27 · 1,452 → 3,000~5,000건 확장) ──
+ * · 1회 응답에 상품이 많이 오는 몰은 cap 만 올려 추가 요청 없이 늘린다 (GS샵 200 · 옥션 200 · CJ온스타일 284 · 다이소 500 · 화해 50).
+ * · 페이지·카테고리 파라미터가 통하는 몰만 1~3회 추가 요청(요청 사이 1.2초)으로 펼친다
+ *   (무신사·무신사 뷰티·29CM·SSF·컬리·EQL·신세계라이브쇼핑·뉴발란스·폴더·지그재그 · 같은 몰 10페이지 이상 연속 호출 금지).
+ * · 몰별 상한 합계(약 3,600건)가 TOTAL_CAP(5,000건)보다 낮게 잡혀 있어 feed.json 은 5,000건을 넘지 않는다. */
+export const SITE_CAPS = {
+  musinsa: 300, musinsa_beauty: 300, '29cm': 200, wconcept: 200, nike: 24, abcmart: 40,
+  ssf: 180, ssg: 40, kurly: 300, daiso: 500, hmall: 40, cjonstyle: 300, hwahae: 50, halfclub: 100,
+  eql: 60, gsshop: 200, shinsegae: 100, nbkorea: 90, kolonmall: 100, folderstyle: 160, auction: 200, zigzag: 80,
+};
+export const TOTAL_CAP = 5000;
+const NEW_MALL_CAP = 200; // (구 상수 · 호환용) 신규 몰 기본 상한 — 실제 상한은 SITE_CAPS
+
+export function capForSite(siteId) {
+  const cap = Number(SITE_CAPS[siteId]);
+  return Number.isFinite(cap) && cap > 0 ? cap : NEW_MALL_CAP;
+}
 
 async function getText(url, headers = {}, method = 'GET', body = undefined) {
   const res = await fetch(url, {
@@ -1061,8 +1090,13 @@ export async function fetchZigzagText({ url = ZIGZAG_URL, headers = ZIGZAG_HEADE
   return { status, text, bytes: Buffer.byteLength(text), via: 'fetch' };
 }
 
-/** 지그재그 수집 본체 — fetch(+curl 폴백) → 파싱. 그래도 0B 면 기존 e.skip(직전 목록 유지)으로 건너뛴다 */
-export async function loadZigzag({ url = ZIGZAG_URL, headers = ZIGZAG_HEADERS, getTextFn = getText, curlFn = curlGetZigzag } = {}) {
+/** 지그재그 추가 카테고리 — 기본 페이지(/categories/-1)는 상의 랭킹 1섹션 20건뿐이라, 부족한 품목 2개를 1회씩만 더 본다 (가방 623 · 스커트 560) */
+export const ZIGZAG_EXTRA_CATEGORIES = ['623', '560'];
+
+/** 지그재그 수집 본체 — fetch(+curl 폴백) → 파싱. 그래도 0B 면 기존 e.skip(직전 목록 유지)으로 건너뛴다
+ *  extraCategories 는 SITES(운영)에서만 넘긴다 — 단위 테스트의 loadZigzag({getTextFn, curlFn}) 는 기본 1페이지 그대로. */
+export async function loadZigzag({ url = ZIGZAG_URL, headers = ZIGZAG_HEADERS, getTextFn = getText, curlFn = curlGetZigzag, extraCategories = [] } = {}) {
+  const cap = capForSite('zigzag');
   const r = await fetchZigzagText({ url, headers, getTextFn, curlFn });
   if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
   const text = String(r.text || '');
@@ -1073,41 +1107,243 @@ export async function loadZigzag({ url = ZIGZAG_URL, headers = ZIGZAG_HEADERS, g
     e.status = r.status;
     throw e;
   }
-  const items = parseZigzag(text).slice(0, NEW_MALL_CAP);
-  if (!items.length) {
+  const base = parseZigzag(text);
+  if (!base.length) {
     const d = zigzagDiagnostics(text);
     throw new Error(`파싱 결과 0건 (${d.bytes}B · CnvProductCardPrice ${d.cardPrice} · final_price ${d.finalPrice} · product_id ${d.productId} · 이스케이프 ${d.escaped ? '예' : '아니오'})`);
   }
-  return items;
+  const out = [];
+  const seen = new Set();
+  for (const it of base) {
+    if (seen.has(it.id)) continue;
+    seen.add(it.id); out.push(it);
+  }
+  for (const cid of extraCategories) {
+    if (out.length >= cap) break;
+    try {
+      await sleep(DELAY_MS); // 같은 몰 추가 요청 사이 1.2초 (polite delay)
+      const er = await fetchZigzagText({ url: `https://zigzag.kr/categories/${cid}`, headers, getTextFn, curlFn });
+      if ((Number(er?.status) || 0) !== 200) continue;
+      const et = String(er?.text || '');
+      if (et.trim().length < 200) continue; // 이 카테고리만 0B(차단) → 건너뛰고 나머지 유지
+      for (const it of parseZigzag(et)) {
+        if (seen.has(it.id)) continue;
+        seen.add(it.id); out.push(it);
+        if (out.length >= cap) break;
+      }
+    } catch { /* 추가 카테고리 1개 실패는 무시 — 기본 20건은 그대로 */ }
+  }
+  return out.slice(0, cap).map((it, i) => ({ ...it, rank: i + 1 }));
 }
 
 const MUSINSA_HEADERS = { Referer: 'https://www.musinsa.com/', Origin: 'https://www.musinsa.com', Accept: 'application/json, text/plain, */*' };
 const WCONCEPT_KEY = 'VWmkUPgs6g2fviPZ5JQFQ3pERP4tIXv/J2jppLqSRBk=';
 
+/* ───────────── v1.5.1 확장 로더 (추가 요청은 몰당 1~3회 · 사이 1.2초 · 추가 페이지 실패 시 이미 받은 앞페이지는 유지) ───────────── */
+
+const MUSINSA_MAX_PAGES = 3; // 1페이지 + link.next 로 다음 2페이지까지 (페이지당 약 100건)
+async function loadMusinsaPaged(storeCode, siteId) {
+  const cap = capForSite(siteId);
+  const firstUrl = `https://api.musinsa.com/api2/hm/web/v5/pans/ranking?storeCode=${storeCode}&subPan=product`;
+  const r = await getText(firstUrl, MUSINSA_HEADERS);
+  if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+  const out = [];
+  const seen = new Set();
+  const addText = (text) => {
+    for (const it of parseMusinsa(text)) {
+      if (seen.has(it.id)) continue;
+      seen.add(it.id); out.push(it);
+    }
+  };
+  addText(r.text);
+  let next = null;
+  try { next = JSON.parse(r.text)?.link?.next || null; } catch { /* link 없음 → 1페이지만 */ }
+  for (let page = 2; page <= MUSINSA_MAX_PAGES && next && out.length < cap; page++) {
+    await sleep(DELAY_MS);
+    let rr = null;
+    try { rr = await getText(next, MUSINSA_HEADERS); } catch { break; }
+    if (!rr || rr.status !== 200) break;
+    addText(rr.text);
+    try { next = JSON.parse(rr.text)?.link?.next || null; } catch { next = null; }
+  }
+  if (!out.length) throw new Error('파싱 결과 0건');
+  return out.slice(0, cap).map((it, i) => ({ ...it, rank: i + 1 }));
+}
+
+const CM29_HEADERS = { Referer: 'https://www.29cm.co.kr/', Origin: 'https://www.29cm.co.kr', Accept: 'application/json' };
+async function load29cmPaged() {
+  const cap = capForSite('29cm');
+  const out = [];
+  const seen = new Set();
+  for (let offset = 0; offset <= 100; offset += 100) { // limit=100 은 서버 상한, offset 으로 2페이지까지
+    if (offset > 0) await sleep(DELAY_MS);
+    let r = null;
+    try {
+      r = await getText(`https://recommend-api.29cm.co.kr/api/v4/best/items?categoryList=100100100&periodSort=NOW&gender=&limit=100&offset=${offset}`, CM29_HEADERS);
+    } catch (e) { if (offset === 0) throw e; break; }
+    if (!r || r.status !== 200) { if (offset === 0) throw new Error(`HTTP ${r?.status || 0}`); break; }
+    let added = 0;
+    for (const it of parse29cm(r.text)) { if (seen.has(it.id)) continue; seen.add(it.id); out.push(it); added += 1; }
+    if (!added) break; // 같은 목록이 다시 오면 더 요청하지 않는다
+  }
+  if (!out.length) throw new Error('파싱 결과 0건');
+  return out.slice(0, cap).map((it, i) => ({ ...it, rank: i + 1 }));
+}
+
+const SSF_RANKINGS = [
+  ['CLICK_RANK', 'CTGRY_FEMALE'], // 기본 (여성 실시간 클릭랭킹 60)
+  ['SALE_RANK', 'CTGRY_FEMALE'],  // 여성 실시간 판매랭킹 60
+  ['CLICK_RANK', 'CTGRY_MALE'],   // 남성 실시간 클릭랭킹 60
+];
+async function loadSsfPaged() {
+  const cap = capForSite('ssf');
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < SSF_RANKINGS.length; i++) {
+    const [rankSect, ctgryFlterCd] = SSF_RANKINGS[i];
+    if (i > 0) await sleep(DELAY_MS);
+    const url = `https://www.ssfshop.com/ranking?rankSect=${rankSect}&ctgryFlterCd=${ctgryFlterCd}&preferAgeCd=ALL&brndShopId=&dspCtgryNo=`;
+    let r = null;
+    try { r = await getText(url, { Accept: 'text/html' }); } catch (e) { if (i === 0) throw e; break; }
+    if (!r || r.status !== 200) { if (i === 0) throw new Error(`HTTP ${r?.status || 0}`); break; }
+    let added = 0;
+    for (const it of parseSsf(r.text)) { if (seen.has(it.id)) continue; seen.add(it.id); out.push(it); added += 1; }
+    if (i === 0 && !out.length) throw new Error('파싱 결과 0건');
+    if (!added) continue;
+  }
+  return out.slice(0, cap).map((it, i) => ({ ...it, rank: i + 1 }));
+}
+
+const KURLY_MAX_PAGES = 3; // per_page=96 · 요청 사이 1.2초
+const KURLY_HEADERS = { Referer: 'https://www.kurly.com/', Origin: 'https://www.kurly.com', Accept: 'application/json' };
+async function loadKurlyPaged() {
+  const cap = capForSite('kurly');
+  const out = [];
+  const seen = new Set();
+  for (let page = 1; page <= KURLY_MAX_PAGES; page++) {
+    if (page > 1) await sleep(DELAY_MS);
+    const url = `https://api.kurly.com/collection/v2/home/sites/market/product-collections/market-best-logic/products?sort_type=4&page=${page}&per_page=96&filters=`;
+    let r = null;
+    try { r = await getText(url, KURLY_HEADERS); } catch (e) { if (page === 1) throw e; break; }
+    if (!r || r.status !== 200) { if (page === 1) throw new Error(`HTTP ${r?.status || 0}`); break; }
+    let added = 0;
+    for (const it of parseKurly(r.text)) { if (seen.has(it.id)) continue; seen.add(it.id); out.push(it); added += 1; }
+    if (!added) break;
+  }
+  if (!out.length) throw new Error('파싱 결과 0건');
+  return out.slice(0, cap).map((it, i) => ({ ...it, rank: i + 1 }));
+}
+
+async function loadEqlPaged() {
+  const cap = capForSite('eql');
+  const urls = [
+    'https://www.eqlstore.com/display/snbList',                 // WOMEN 신상품 30
+    'https://www.eqlstore.com/display/snbList?categoryNumber=EQLA02', // MEN 신상품 30
+  ];
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < urls.length; i++) {
+    if (i > 0) await sleep(DELAY_MS);
+    let r = null;
+    try { r = await getText(urls[i], { Accept: 'text/html' }); } catch (e) { if (i === 0) throw e; break; }
+    if (!r || r.status !== 200) { if (i === 0) throw new Error(`HTTP ${r?.status || 0}`); break; }
+    let added = 0;
+    for (const it of parseEql(r.text)) { if (seen.has(it.id)) continue; seen.add(it.id); out.push(it); added += 1; }
+    if (i === 0 && !out.length) throw new Error('파싱 결과 0건');
+    if (!added) continue;
+  }
+  return out.slice(0, cap).map((it, i) => ({ ...it, rank: i + 1 }));
+}
+
+/** 신세계라이브쇼핑 AJAX 랭킹 목록(/category/ranking-goods) HTML 한 조각 → 상품 배열 (data-gtm-item-* 속성) */
+export function parseShinsegaeList(html) {
+  const blocks = String(html).split(/(?=<li[\s>])/).slice(1);
+  const out = [];
+  const seen = new Set();
+  for (const raw of blocks) {
+    const end = raw.indexOf('</li>');
+    const b = end >= 0 ? raw.slice(0, end) : raw;
+    const idm = b.match(/data-gtm-item-id="(\d+)"/);
+    if (!idm) continue;
+    const id = idm[1];
+    if (seen.has(id)) continue;
+    const name = stripTags((b.match(/data-gtm-item-name="([^"]*)"/) || [])[1] || '');
+    const brand = stripTags(decodeEntities((b.match(/data-gtm-item-brand="([^"]*)"/) || [])[1] || (b.match(/<span class="brand_name">([\s\S]*?)<\/span>/) || [])[1] || ''));
+    const price = toNum((b.match(/<div class="goods_price">[\s\S]*?<em>([\d,]+)<\/em>/) || [])[1] || (b.match(/data-gtm-item-price="([^"]*)"/) || [])[1] || '');
+    const rank = intOrNull((b.match(/data-gtm-item-index="(\d+)"/) || [])[1]) || out.length + 1;
+    const img = (b.match(/data-original="([^"]+)"/) || [])[1] || (b.match(/<img[^>]+src="([^"]+)"/) || [])[1] || '';
+    if (!name || !(price > 0)) continue;
+    seen.add(id);
+    out.push({
+      id, rank, brand, name, price,
+      originalPrice: null, discountRate: 0,
+      image: img, url: `https://m.shinsegaetvshopping.com/display/detail/${id}`,
+      reviewCount: null, rating: null, siteCategory: null,
+    });
+  }
+  return out;
+}
+
+const SHINSEGAE_MAX_AJAX_PAGE = 4; // 초기 30건 + AJAX 2~4페이지(페이지당 20건)
+async function loadShinsegaePaged() {
+  const cap = capForSite('shinsegae');
+  const r = await getText('https://m.shinsegaetvshopping.com/category/ranking?viewType=', { Accept: 'text/html' });
+  if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+  const first = parseShinsegae(r.text);
+  if (!first.length) throw new Error('파싱 결과 0건');
+  const out = [];
+  const seen = new Set();
+  for (const it of first) { if (seen.has(it.id)) continue; seen.add(it.id); out.push(it); }
+  const exclude = (r.text.match(/id="rankingGoodsList"[^>]*data-exclude-goods-codes="([^"]*)"/) || [])[1] || '';
+  for (let page = 2; page <= SHINSEGAE_MAX_AJAX_PAGE && out.length < cap; page++) {
+    await sleep(DELAY_MS);
+    let rr = null;
+    try {
+      rr = await getText(`https://m.shinsegaetvshopping.com/category/ranking-goods?bannerCode=1146139&currentPage=${page}&areaName=${encodeURIComponent('TV방송')}&excludeGoodsCodes=${encodeURIComponent(exclude)}`, {
+        Accept: 'text/html', Referer: 'https://m.shinsegaetvshopping.com/category/ranking?viewType=', 'X-Requested-With': 'XMLHttpRequest',
+      });
+    } catch { break; }
+    if (!rr || rr.status !== 200) break;
+    const more = parseShinsegaeList(rr.text);
+    if (!more.length) break;
+    for (const it of more) { if (seen.has(it.id)) continue; seen.add(it.id); out.push(it); }
+  }
+  return out.slice(0, cap).map((it, i) => ({ ...it, rank: i + 1 }));
+}
+
+const NBKOREA_CIDX = ['1385', '1386', '1387']; // 베스트 + 가방 등 카테고리 2종 (각 28건)
+async function loadNbkoreaPaged() {
+  const cap = capForSite('nbkorea');
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < NBKOREA_CIDX.length; i++) {
+    if (i > 0) await sleep(DELAY_MS);
+    const url = `https://www.nbkorea.com/product/featuredList.action?cIdx=${NBKOREA_CIDX[i]}&cateGrpCode=250100`;
+    let r = null;
+    try { r = await getText(url, { Accept: 'text/html' }); } catch (e) { if (i === 0) throw e; break; }
+    if (!r || r.status !== 200) { if (i === 0) throw new Error(`HTTP ${r?.status || 0}`); break; }
+    let added = 0;
+    for (const it of parseNbkorea(r.text)) { if (seen.has(it.id)) continue; seen.add(it.id); out.push(it); added += 1; }
+    if (i === 0 && !out.length) throw new Error('파싱 결과 0건');
+    if (!added) continue;
+  }
+  return out.slice(0, cap).map((it, i) => ({ ...it, rank: i + 1 }));
+}
+
 export const SITES = [
   {
     id: 'musinsa', name: '무신사', group: '패션',
-    async load() {
-      const r = await getText('https://api.musinsa.com/api2/hm/web/v5/pans/ranking?storeCode=musinsa&subPan=product', MUSINSA_HEADERS);
-      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseMusinsa(r.text);
-    },
+    // v1.5.1: 1페이지 + link.next 2페이지 = 최대 3요청 (약 100 → 300건)
+    async load() { return loadMusinsaPaged('musinsa', 'musinsa'); },
   },
   {
     id: 'musinsa_beauty', name: '무신사 뷰티', group: '뷰티',
-    async load() {
-      const r = await getText('https://api.musinsa.com/api2/hm/web/v5/pans/ranking?storeCode=beauty&subPan=product', MUSINSA_HEADERS);
-      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseMusinsa(r.text);
-    },
+    async load() { return loadMusinsaPaged('beauty', 'musinsa_beauty'); },
   },
   {
     id: '29cm', name: '29CM', group: '패션',
-    async load() {
-      const r = await getText('https://recommend-api.29cm.co.kr/api/v4/best/items?categoryList=100100100&periodSort=NOW&gender=&limit=100&offset=0', { Referer: 'https://www.29cm.co.kr/', Origin: 'https://www.29cm.co.kr', Accept: 'application/json' });
-      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parse29cm(r.text);
-    },
+    // v1.5.1: limit=100 은 서버 상한 → offset=0·100 두 페이지만 (200건)
+    async load() { return load29cmPaged(); },
   },
   {
     id: 'wconcept', name: 'W컨셉', group: '패션',
@@ -1140,11 +1376,8 @@ export const SITES = [
   },
   {
     id: 'ssf', name: 'SSF샵', group: '패션',
-    async load() {
-      const r = await getText('https://www.ssfshop.com/ranking?rankSect=CLICK_RANK&ctgryFlterCd=CTGRY_FEMALE&preferAgeCd=ALL&brndShopId=&dspCtgryNo=', { Accept: 'text/html' });
-      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseSsf(r.text);
-    },
+    // v1.5.1: 여성 클릭랭킹 60 + 여성 판매랭킹 60 + 남성 클릭랭킹 60 (3요청 · 180건)
+    async load() { return loadSsfPaged(); },
   },
   {
     id: 'ssg', name: 'SSG닷컴', group: '종합',
@@ -1156,18 +1389,16 @@ export const SITES = [
   },
   {
     id: 'kurly', name: '컬리', group: '식품·생활',
-    async load() {
-      const r = await getText('https://api.kurly.com/collection/v2/home/sites/market/product-collections/market-best-logic/products?sort_type=4&page=1&per_page=96&filters=', { Referer: 'https://www.kurly.com/', Origin: 'https://www.kurly.com', Accept: 'application/json' });
-      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseKurly(r.text);
-    },
+    // v1.5.1: per_page=96 페이지 1~3 (3요청 · 최대 288건)
+    async load() { return loadKurlyPaged(); },
   },
   {
     id: 'daiso', name: '다이소몰', group: '식품·생활',
     async load() {
-      const r = await getText('https://www.daisomall.co.kr/ssn/search/GoodsBestSale?period=D&pageNum=1&cntPerPage=30&largeExhCtgrNo=&isCategory=0&soldOutYn=N', { Referer: 'https://www.daisomall.co.kr/ds/rank/C105', Origin: 'https://www.daisomall.co.kr', Accept: 'application/json' });
+      // v1.5.1: cntPerPage 30 → 500 (한 번의 응답으로 500건 · 추가 요청 없음)
+      const r = await getText('https://www.daisomall.co.kr/ssn/search/GoodsBestSale?period=D&pageNum=1&cntPerPage=500&largeExhCtgrNo=&isCategory=0&soldOutYn=N', { Referer: 'https://www.daisomall.co.kr/ds/rank/C105', Origin: 'https://www.daisomall.co.kr', Accept: 'application/json' });
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseDaiso(r.text);
+      return parseDaiso(r.text).slice(0, capForSite('daiso'));
     },
   },
   {
@@ -1181,17 +1412,26 @@ export const SITES = [
   {
     id: 'cjonstyle', name: 'CJ온스타일', group: '종합',
     async load() {
-      const r = await getText('https://display-frontapi.cjonstyle.com/rank/list?isEmployee=false&ctgId=G00011&rankTpCd=c016&size=50&pmType=PC', { Referer: 'https://display.cjonstyle.com/', Origin: 'https://display.cjonstyle.com', Accept: 'application/json' });
+      // v1.5.1: size 50 → 400 (서버가 돌려주는 만큼 최대 300건 · 추가 요청 없음)
+      const r = await getText('https://display-frontapi.cjonstyle.com/rank/list?isEmployee=false&ctgId=G00011&rankTpCd=c016&size=400&pmType=PC', { Referer: 'https://display.cjonstyle.com/', Origin: 'https://display.cjonstyle.com', Accept: 'application/json' });
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseCjonstyle(r.text);
+      return parseCjonstyle(r.text).slice(0, capForSite('cjonstyle'));
     },
   },
   {
     id: 'hwahae', name: '화해', group: '뷰티',
     async load() {
+      // v1.5.1: HTML 20건 → 공개 gateway API page_size=50 (50건 · 1요청). 실패 시 기존 HTML 20건으로 폴백
+      try {
+        const api = await getText('https://gateway.hwahae.co.kr/v14/rankings/5102/details?page=1&page_size=50', { Referer: 'https://www.hwahae.co.kr/rankings', Origin: 'https://www.hwahae.co.kr', Accept: 'application/json' });
+        if (api.status === 200) {
+          const items = parseHwahaeRanking(api.text);
+          if (items.length) return items.slice(0, capForSite('hwahae'));
+        }
+      } catch { /* 아래 HTML 폴백 */ }
       const r = await getText('https://www.hwahae.co.kr/rankings', { Accept: 'text/html' });
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseHwahae(r.text);
+      return parseHwahae(r.text).slice(0, capForSite('hwahae'));
     },
   },
   {
@@ -1205,50 +1445,43 @@ export const SITES = [
   /* ── v1.3.1 신규 7곳 (2026-12-26 실측 통과 · 몰당 최대 100건) ── */
   {
     id: 'eql', name: 'EQL', group: '패션',
-    async load() {
-      const r = await getText('https://www.eqlstore.com/display/snbList', { Accept: 'text/html' });
-      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseEql(r.text).slice(0, NEW_MALL_CAP);
-    },
+    // v1.5.1: WOMEN 신상품 30 + MEN 신상품 30 (2요청 · 60건)
+    async load() { return loadEqlPaged(); },
   },
   {
     id: 'gsshop', name: 'GS샵', group: '종합',
     async load() {
+      // v1.5.1: cap 100 → 200 (1회 응답에 이미 200건 · 추가 요청 없음)
       const r = await getText('https://with.gsshop.com/main/V2/ranking?mseq=W00656', { Accept: 'text/html' });
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseGsshop(r.text).slice(0, NEW_MALL_CAP);
+      return parseGsshop(r.text).slice(0, capForSite('gsshop'));
     },
   },
   {
     id: 'shinsegae', name: '신세계라이브쇼핑', group: '종합',
-    async load() {
-      const r = await getText('https://m.shinsegaetvshopping.com/category/ranking?viewType=', { Accept: 'text/html' });
-      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseShinsegae(r.text).slice(0, NEW_MALL_CAP);
-    },
+    // v1.5.1: 초기 30건 + AJAX 랭킹 2~4페이지 (최대 90건)
+    async load() { return loadShinsegaePaged(); },
   },
   {
     id: 'nbkorea', name: '뉴발란스', group: '패션',
-    async load() {
-      const r = await getText('https://www.nbkorea.com/product/featuredList.action?cIdx=1385&cateGrpCode=250100', { Accept: 'text/html' });
-      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseNbkorea(r.text).slice(0, NEW_MALL_CAP);
-    },
+    // v1.5.1: featuredList cIdx 1385 + 1386 + 1387 (3요청 · 최대 84건)
+    async load() { return loadNbkoreaPaged(); },
   },
   {
     id: 'kolonmall', name: '코오롱몰', group: '패션',
     async load() {
       const r = await getText('https://www.kolonmall.com/View/Best', { Accept: 'text/html' });
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseKolonmall(r.text).slice(0, NEW_MALL_CAP);
+      return parseKolonmall(r.text).slice(0, capForSite('kolonmall'));
     },
   },
   {
     id: 'folderstyle', name: '폴더', group: '패션',
     async load() {
-      // 폴더는 페이지당 20건 — 5페이지까지 모아 상위 100건
+      // v1.5.1: 페이지당 20건 — 5페이지(100) → 8페이지(최대 160건). 10페이지 이상 연속 호출 금지
+      const cap = capForSite('folderstyle');
       const out = [];
-      for (let page = 1; page <= 5; page++) {
+      for (let page = 1; page <= 8; page++) {
         const r = await getText(`https://www.folderstyle.com/shop/shopbrand.html?type=Y&xcode=013&mcode=001&sort=regdate&page=${page}`, { Accept: 'text/html' });
         if (r.status !== 200) {
           if (page === 1) throw new Error(`HTTP ${r.status}`);
@@ -1258,26 +1491,28 @@ export const SITES = [
         if (!items.length) break;
         const offset = out.length;
         for (let i = 0; i < items.length; i++) out.push({ ...items[i], rank: offset + i + 1 });
-        if (out.length >= NEW_MALL_CAP || items.length < 20) break;
+        if (out.length >= cap || items.length < 20) break;
         await sleep(DELAY_MS);
       }
-      return out.slice(0, NEW_MALL_CAP);
+      return out.slice(0, cap);
     },
   },
   {
     id: 'auction', name: '옥션', group: '종합',
     async load() {
       // 옥션 랭킹 페이지는 EUC-KR(ks_c_5601-1987) — getText 가 content-type 을 보고 디코드한다
+      // v1.5.1: cap 100 → 200 (1회 응답에 이미 200건 · 추가 요청 없음)
       const r = await getText('https://corners.auction.co.kr/corner/categorybest.aspx', { Accept: 'text/html' });
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-      return parseAuction(r.text).slice(0, NEW_MALL_CAP);
+      return parseAuction(r.text).slice(0, capForSite('auction'));
     },
   },
   /* ── v1.4 신규: 지그재그 — Node fetch 가 0B(undici TLS 지문)면 curl 폴백 1회(v1.4.2), 그래도 0B(해외 IP)면 skip(직전 목록 유지) ── */
   {
     id: 'zigzag', name: '지그재그', group: '패션',
     async load() {
-      return loadZigzag();
+      // v1.5.1: 기본 상의 랭킹 20건 + 가방(623)·스커트(560) 카테고리 20건씩 (최대 60건 · 3요청)
+      return loadZigzag({ extraCategories: ZIGZAG_EXTRA_CATEGORIES });
     },
   },
 ];
@@ -1393,7 +1628,8 @@ export async function collect({ only = null, prevFeed = null, log = console.log 
     const t0 = Date.now();
     try {
       const raw = await site.load();
-      const items = raw.filter((x) => x && x.name && x.price > 0 && x.id);
+      // v1.5.1: 몰별 상한은 여기서 한 곳으로 모아 적용한다 (로더가 더 돌려줘도 SITE_CAPS 를 넘지 않는다)
+      const items = raw.filter((x) => x && x.name && x.price > 0 && x.id).slice(0, capForSite(site.id));
       const total = items.length;
       for (const it of items) products.push(toFeedProduct(site, it, total));
       siteReports.push({ id: site.id, name: site.name, group: site.group, ok: total > 0, status: 200, count: total, ms: Date.now() - t0, error: total > 0 ? null : '파싱 결과 0건', stale: false, carried: false, fetchedAt: kstIso() });
@@ -1429,12 +1665,22 @@ export async function collect({ only = null, prevFeed = null, log = console.log 
   if (prevFeed) log(`  · 급상승 비교 ${deltaInfo.matched}건 (직전 ${deltaInfo.prevAt ? kstIso(new Date(deltaInfo.prevAt)).slice(11, 16) : '?'} 대비 · 신규 진입 ${deduped.length - deltaInfo.matched}건)`);
   deduped.sort((a, b) => b.score - a.score || b.pct - a.pct || String(a.id).localeCompare(String(b.id)));
 
+  // v1.5.1 전체 상한 — 몰별 상한 합계(약 3,600건)로 보통은 걸리지 않지만, 직전 피드 이어받기 등으로 5,000건을 넘으면 종합 점수 상위 5,000건만 남긴다
+  if (deduped.length > TOTAL_CAP) {
+    const removed = deduped.length - TOTAL_CAP;
+    deduped.splice(TOTAL_CAP);
+    const keptBySite = new Map();
+    for (const p of deduped) keptBySite.set(p.site, (keptBySite.get(p.site) || 0) + 1);
+    for (const s of siteReports) s.count = keptBySite.get(s.id) || 0;
+    log(`  · 전체 상한 ${TOTAL_CAP}건 초과 → 상위 ${TOTAL_CAP}건만 유지 (${removed}건 제외)`);
+  }
+
   const categories = visibleCategories(deduped);
   const okSites = siteReports.filter((s) => s.ok).length;
   const failSites = siteReports.length - okSites;
   const feed = {
     app: '오늘의쇼핑',
-    version: '1.3.1',
+    version: '1.5.1',
     generatedAt: kstIso(),
     generatedAtMs: Date.now(),
     prevAt: deltaInfo.prevAt,
