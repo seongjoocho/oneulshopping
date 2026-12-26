@@ -8,12 +8,27 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="오늘의쇼핑">
   <title>오늘의쇼핑 — 22곳 인기 상품 품목별 랭킹</title>
+  <!-- v1.4.1 — OpenGraph · Twitter 카드 (네이버 블로그 · 카카오톡 링크 미리보기) -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="오늘의쇼핑">
+  <meta property="og:locale" content="ko_KR">
+  <meta property="og:title" content="오늘의쇼핑 — 22곳 인기 상품 품목별 랭킹">
+  <meta property="og:description" content="무신사 · 29CM · W컨셉 · 나이키 · SSG닷컴 · 컬리 · 다이소몰 · 현대Hmall · CJ온스타일 · 화해 · 하프클럽 · EQL · GS샵 · 신세계라이브쇼핑 · 뉴발란스 · 코오롱몰 · 폴더 · 옥션 · 지그재그 등 22곳의 인기 상품을 품목별로 한 화면에 모아 보는 오늘의쇼핑">
+  <meta property="og:url" content="https://oneulshopping-app.vercel.app/">
+  <meta property="og:image" content="https://oneulshopping-app.vercel.app/icons/icon-512.png">
+  <meta property="og:image:width" content="512">
+  <meta property="og:image:height" content="512">
+  <meta property="og:image:alt" content="오늘의쇼핑 앱 아이콘">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="오늘의쇼핑 — 22곳 인기 상품 품목별 랭킹">
+  <meta name="twitter:description" content="무신사 · 29CM · W컨셉 · 나이키 · SSG닷컴 · 컬리 · 다이소몰 · 현대Hmall · CJ온스타일 · 화해 · 하프클럽 · EQL · GS샵 · 신세계라이브쇼핑 · 뉴발란스 · 코오롱몰 · 폴더 · 옥션 · 지그재그 등 22곳의 인기 상품을 품목별로 한 화면에 모아 보는 오늘의쇼핑">
+  <meta name="twitter:image" content="https://oneulshopping-app.vercel.app/icons/icon-512.png">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="preload" href="./fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin>
-  <link rel="stylesheet" href="./css/styles.css?v=132">
+  <link rel="stylesheet" href="./css/styles.css?v=141">
 </head>
 <body>
   <div class="app" id="app">
@@ -68,6 +83,16 @@
         <p class="guide-line" id="guideLine" title=""></p>
       </div>
     </header>
+
+    <!-- ───────── v1.4.1 교차 프로모 — 오늘의탑 인기글 (스크롤되면 함께 올라감 · 앱 os-app 에서는 숨김) ───────── -->
+    <div class="cross-wrap" id="crossWrap">
+      <a class="cross-ribbon" id="crossRibbon" href="https://oneultop.vercel.app/?utm_source=oneulshopping&amp;utm_medium=cross_ribbon" target="_blank" rel="noopener" aria-label="오늘의탑 — 에펨코리아·더쿠·클리앙 등 15곳 커뮤니티 인기글 보기 (새 창)">
+        <span class="cross-ribbon-emoji" aria-hidden="true">🔥</span>
+        <span class="cross-ribbon-main">오늘의탑 인기글</span>
+        <span class="cross-ribbon-sub">에펨 · 더쿠 · 클리앙 등 15곳</span>
+        <span class="cross-ribbon-arrow" aria-hidden="true">→</span>
+      </a>
+    </div>
 
     <!-- ───────── 피드 ───────── -->
     <main class="feed" id="feed" aria-live="polite"></main>
@@ -173,6 +198,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=140"></script>
+  <script type="module" src="./js/app.js?v=141"></script>
 </body>
 </html>

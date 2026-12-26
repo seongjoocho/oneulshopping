@@ -1,7 +1,8 @@
-# 오늘의쇼핑 (오쇼) v1.4.0 — 22곳 인기 상품 품목별 통합 랭킹
+# 오늘의쇼핑 (오쇼) v1.4.1 — 22곳 인기 상품 품목별 통합 랭킹
 
 > 저장소: <https://github.com/seongjoocho/oneulshopping> · 웹앱: `app/` (정적 · 빌드 없음) · 수집기: `collector/` (Node 18+ 무의존성)
 > 22개 쇼핑몰의 **공개 인기 랭킹**에서 상품명·가격·순위·원문 링크만 모아, **품목별(패딩·아우터·니트·긴팔·바지·신발·뷰티·리빙·식품) 통합 순위**로 보여 주는 웹 MVP입니다.
+> **v1.4.1 (2026-12-26)**: **교차 프로모 필 + OG 카드 + 딥링크** — 헤더 바로 아래 얇은 Apple 톤 필 `🔥 오늘의탑 인기글 →`(https://oneultop.vercel.app/?utm_source=oneulshopping&utm_medium=cross_ribbon · 새 창 · 랭킹 탭에서만 · `html.os-app` 앱에서는 CSS로 숨김 · 데스크톱 ≥680px에서는 부제 `에펨 · 더쿠 · 클리앙 등 15곳` 노출) · `index.html`에 OpenGraph(`og:title`·`og:description`·`og:url`=`https://oneulshopping-app.vercel.app/`·`og:image`=`https://oneulshopping-app.vercel.app/icons/icon-512.png` 512×512·`og:type`) + `twitter:card=summary` · **딥링크** `?cat=`(패딩·아우터·니트·긴팔·바지·신발·기타·뷰티·리빙·식품·`all` 또는 대분류 `fashion`·`beauty`·`life`·`etc`) · `?sort=`(`score`·`popular`·`discount`·`rising`) · 해시(`#cat=knit&sort=rising`)도 동일 · 초기 로드에서 세션 복원보다 우선하고 localStorage 정렬 설정은 덮어쓰지 않음 · `?v=141`.
 > **v1.4.0 (2026-12-26)**: **22번째 쇼핑몰 지그재그 추가** — `zigzag.kr/categories/-1` 의 `__NEXT_DATA__` 안 `CnvProductCard` JSON(상품명·판매가·정가·할인율·리뷰·샵·이미지)을 중괄호 매칭으로 추출(따옴표 이스케이프·JSON 깨짐도 폴백) · **국내 IP(갤럭시북) 실측 20건** · 해외 IP 에서 CloudFront 가 `HTTP 200 · 0B` 만 돌려주면 **실패로 세지 않고 건너뛰고(skip) 직전 피드의 지그재그 상품을 유지** · 이어받은 상품의 `pct → rank·siteTotal` 복원(점수 0 으로 무너지던 버그 수정) · 제목·설명·매니페스트 `22곳` · `?v=140`.
 > **v1.3.3 (2026-12-26)**: **feed 브랜치 분리 — Vercel 배포 한도 0** — 피드 자동 커밋을 전용 `feed` 브랜치로 옮기고 `app/vercel.json` 에 `"git": {"deploymentEnabled": {"feed": false}}` 추가(피드 갱신은 재배포 없음) · 배포본은 `feed` raw 와 `main` raw 를 함께 받아 `generatedAt` 이 더 최신인 쪽을 읽는다(3초 타임아웃 → `./data/feed.json` 폴백 · localhost/파일/네이티브 `os-app` 은 로컬 우선 · `<html data-feed-branch="feed|main|local">`) · 워크플로는 `feed` 브랜치에만 커밋·푸시(`main` 커밋 0) · `?v=133`.
 > **v1.3.2 (2026-12-26)**: **라이브 피드** — 배포본은 GitHub raw `main/app/data/feed.json` 을 직접 읽는다(성공 시 `<html data-feed-source="remote">` · 실패/3초 타임아웃/오프라인/로컬(localhost · file:)은 `./data/feed.json` 폴백) · `app/vercel.json` **ignoreCommand**: `data/feed.json` 만 바뀐 커밋은 Vercel 재빌드 생략(exit 0) · `index.html` preload 제거 → `preconnect`(raw.githubusercontent.com) · `?v=132`.
@@ -51,7 +52,7 @@ work/oneulshopping/
 ├─ app/                            웹앱 (정적, Vercel Root Directory)
 │  ├─ index.html                   단일 화면 (헤더 · 품목 칩 · 정렬 바 · 피드 · 글래스 독 · 쇼핑몰 시트)
 │  ├─ css/styles.css               Apple·Toss 미니멀 (라이트/다크 · 1px 헤어라인 · 26/20/16 라운드)
-│  ├─ js/app.js                    필터/정렬/저장함/최근 본/공유/테마/몰 시트/↑↓ 유리 버튼 (v1.4.0 · 피드는 feed·main raw 중 최신 + 로컬 폴백)
+│  ├─ js/app.js                    필터/정렬/저장함/최근 본/공유/테마/몰 시트/↑↓ 유리 버튼/딥링크 (?cat=·?sort=) (v1.4.1 · 피드는 feed·main raw 중 최신 + 로컬 폴백)
 │  ├─ vercel.json                  Vercel ignoreCommand(피드만 바뀐 커밋 재빌드 생략) + git.deploymentEnabled.feed=false(feed 브랜치 자동 배포 끔)
 │  ├─ data/feed.json               수집 결과 (수집기가 갱신 · 배포본에서는 오프라인/실패 폴백용)
 │  ├─ fonts/PretendardVariable.woff2
@@ -69,6 +70,7 @@ work/oneulshopping/
 │  ├─ parsers.test.mjs             단위 테스트 87개 (node --test · 지그재그 9개 포함)
 │  ├─ backfill.mjs                 v1.3 최초 배포용 rd(급상승 자리 수) 백필 스크립트
 │  └─ fixtures/                    실제 응답을 잘라 만든 테스트 픽스처 (388KB · 신규 7곳 포함)
+├─ tools/capture_v141.py           Playwright 검증 20항목 (OG 메타 · 교차 프로모 필 390/1280 · os-app 숨김 · 딥링크 ?cat=·?sort=·# · 세션/localStorage 우선순위) + 스크린샷
 ├─ tools/capture_v131.py           Playwright 검증 170항목 + v1.3.1 화면 스크린샷 (22malls · 지그재그 · auction · v1.3 이하 회귀 포함 · 버전은 app.js 에서 읽음)
 ├─ tools/capture_v13.py            Playwright 검증 162항목 + v1.3 스크린샷 (이전 버전)
 ├─ tools/capture_v12.py            Playwright 검증 117항목 + v1.2 스크린샷 (이전 버전)
@@ -102,8 +104,10 @@ node --test mobile/test/mobile.test.mjs            # 10 tests (모바일 브리�
 # 로컬 화면
 python3 -m http.server 8765 --directory app        # http://127.0.0.1:8765/
 
-# Playwright 검증 + 스크린샷 (v1.4.0 · 22곳)
-python3 tools/capture_v131.py
+# Playwright 검증 + 스크린샷 (v1.4.1 · 22곳 · 회귀)
+LD_LIBRARY_PATH=/workspace/.chromelibs/usr/lib/x86_64-linux-gnu python3 tools/capture_v131.py
+# v1.4.1 신규 기능만 빠르게 (OG 메타 · 교차 프로모 필 · 딥링크)
+LD_LIBRARY_PATH=/workspace/.chromelibs/usr/lib/x86_64-linux-gnu python3 tools/capture_v141.py
 ```
 
 ## 품목 분류 (`collector/classify.mjs` · v1.1)

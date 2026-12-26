@@ -1,4 +1,4 @@
-// 오늘의쇼핑(오쇼) v1.4.0 — 프론트엔드 (무의존성 ES 모듈)
+// 오늘의쇼핑(오쇼) v1.4.1 — 프론트엔드 (무의존성 ES 모듈)
 // 데이터: 배포본은 GitHub feed 브랜치의 최신 app/data/feed.json(GitHub raw)과 main 브랜치 raw 를 함께 받아 generatedAt 이 더 최신인 쪽을 쓴다 — 둘 다 실패하면 ./data/feed.json 폴백 (수집기가 60분마다 갱신)
 // v1.2: 히어로 수동 스와이프 캐러셀(3장) · 3:4 사진 카드 그리드 · 2단 카테고리 시트
 // v1.2.1: 히어로 1번 슬라이드 상품은 그리드에서 제외(2위부터) · 1개뿐이면 1위 그대로
@@ -7,8 +7,9 @@
 // v1.3.2: 피드를 GitHub raw 라이브로 읽기 — 피드만 바뀐 커밋은 Vercel 재배포를 건너뛰어(app/vercel.json ignoreCommand)도 항상 최신 · 로컬(localhost)·오프라인·원격 실패 시 ./data/feed.json 폴백
 // v1.3.3: 자동 수집 커밋을 전용 feed 브랜치로 분리(Vercel 자동 배포 꺼짐 — app/vercel.json git.deploymentEnabled.feed=false → 배포 한도 소모 0) · 배포본은 feed raw 와 main raw 중 generatedAt 이 더 최신인 피드를 사용(갤럭시북이 아직 main 에 푸시해도 옛 피드로 안 굳음)
 // v1.4.0: 22번째 쇼핑몰 지그재그 추가(수집기 전용 변경 · 화면은 feed.json 기준으로 자동) — 해외 IP 에서는 지그재그가 200 0B 라 건너뛰고 직전 목록 유지
+// v1.4.1: 교차 프로모 필(오늘의탑 인기글 → · 앱 os-app 에서는 숨김) · 딥링크 ?cat=·?sort=(또는 #cat=·#sort=) 초기 로드 적용 · OpenGraph/Twitter 카드 메타(index.html) · ?v=141
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -1084,6 +1085,7 @@ function syncViewChrome() {
   $('#chipsWrap').hidden = state.view !== 'rank';
   $('#sortBar').hidden = state.view !== 'rank';
   $('#guideLine').hidden = state.view !== 'rank';
+  $('#crossWrap').hidden = state.view !== 'rank';
 }
 
 function setView(view) {
@@ -1500,6 +1502,45 @@ function restoreSession() {
   return 0;
 }
 
+/* ───────────── v1.4.1 딥링크 (?cat= · ?sort= · #cat= · #sort=) ───────────── */
+
+const SORTS = ['score', 'popular', 'discount', 'rising'];
+const MAJOR_IDS = ['fashion', 'beauty', 'life', 'etc'];
+
+// 쿼리스트링 → 해시(#cat=beauty&sort=discount) 순으로 읽어 cat·sort 만 뽑는다 (그 밖의 파라미터는 무시)
+function readDeepLink() {
+  const out = { cat: '', sort: '' };
+  const parts = [location.search || '', (location.hash || '').replace(/^#/, '')];
+  for (const part of parts) {
+    if (!part) continue;
+    let q;
+    try { q = new URLSearchParams(part); } catch { continue; }
+    if (!out.cat) out.cat = String(q.get('cat') || '').trim().toLowerCase();
+    if (!out.sort) out.sort = String(q.get('sort') || '').trim().toLowerCase();
+  }
+  return out;
+}
+
+// 첫 로드에만 — 링크의 cat·sort 를 화면에 적용한다. 세션 품목·스크롤 복원보다 우선하고, localStorage 의 정렬 설정은 덮어쓰지 않는다.
+// 돌려주는 값: 품목(?cat=)이 실제로 바뀌었는지 (그때만 세션 스크롤 복원을 건너뛴다)
+function applyDeepLink() {
+  const link = readDeepLink();
+  let catApplied = false;
+  if (link.sort && SORTS.includes(link.sort)) state.sort = link.sort;
+  if (link.cat) {
+    if (link.cat === 'all') {
+      state.category = 'all'; state.major = 'all'; catApplied = true;
+    } else if (CAT_ORDER.includes(link.cat) && (catCounts[link.cat] || 0) > 0) {
+      state.category = link.cat; state.major = MAJOR_OF[link.cat] || 'all'; catApplied = true;
+    } else if (MAJOR_IDS.includes(link.cat)) {
+      // 대분류 이름(예: ?cat=fashion) → 전체 품목에 그 대분류 칩 묶음을 보여 준다
+      state.category = 'all'; state.major = link.cat; catApplied = true;
+    }
+  }
+  if (catApplied) state.limit = PAGE;
+  return catApplied;
+}
+
 /* ───────────── 스크롤 ↑/↓ ───────────── */
 
 let fabTimer = 0;
@@ -1765,10 +1806,16 @@ function boot() {
     .then(() => {
       // 같은 탭에서 새로고침했다면 보던 품목·스크롤 위치·빠른 비교 트레이를 그대로 되살린다
       const restored = restoreSession();
+      // v1.4.1 — 링크로 들어온 ?cat=·?sort= (또는 #cat=·#sort=) 가 세션 복원보다 우선한다
+      const linkedCat = applyDeepLink();
       renderChips();
+      if (linkedCat && state.category !== 'all') {
+        const chip = $(`#catChips .chip[data-cat="${state.category}"]`);
+        if (chip) requestAnimationFrame(() => chip.scrollIntoView({ inline: 'center', block: 'nearest' }));
+      }
       setView('rank');
       renderTray();
-      if (restored > 0) requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, restored)));
+      if (!linkedCat && restored > 0) requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, restored)));
       onScroll();
     })
     .catch(() => {
