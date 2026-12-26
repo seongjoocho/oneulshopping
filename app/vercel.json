@@ -1,4 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "ignoreCommand": "b=\"$VERCEL_GIT_PREVIOUS_SHA\"; if [ -n \"$b\" ]; then git cat-file -e \"$b^{commit}\" 2>/dev/null || exit 1; else git rev-parse -q --verify HEAD^ >/dev/null 2>&1 || exit 1; b=HEAD^; fi; git diff --quiet \"$b\" HEAD -- . ':!data/feed.json'"
+  "ignoreCommand": "b=\"$VERCEL_GIT_PREVIOUS_SHA\"; if [ -n \"$b\" ]; then git cat-file -e \"$b^{commit}\" 2>/dev/null || exit 1; else git rev-parse -q --verify HEAD^ >/dev/null 2>&1 || exit 1; b=HEAD^; fi; git diff --quiet \"$b\" HEAD -- . ':!data/feed.json'",
+  "git": {
+    "deploymentEnabled": {
+      "feed": false
+    }
+  }
 }

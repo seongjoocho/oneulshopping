@@ -1,12 +1,13 @@
-// 오늘의쇼핑(오쇼) v1.3.2 — 프론트엔드 (무의존성 ES 모듈)
-// 데이터: 배포본은 GitHub main 의 최신 app/data/feed.json(GitHub raw)을 직접 읽고, 실패하면 ./data/feed.json 폴백 (수집기가 60분마다 갱신)
+// 오늘의쇼핑(오쇼) v1.3.3 — 프론트엔드 (무의존성 ES 모듈)
+// 데이터: 배포본은 GitHub feed 브랜치의 최신 app/data/feed.json(GitHub raw)과 main 브랜치 raw 를 함께 받아 generatedAt 이 더 최신인 쪽을 쓴다 — 둘 다 실패하면 ./data/feed.json 폴백 (수집기가 60분마다 갱신)
 // v1.2: 히어로 수동 스와이프 캐러셀(3장) · 3:4 사진 카드 그리드 · 2단 카테고리 시트
 // v1.2.1: 히어로 1번 슬라이드 상품은 그리드에서 제외(2위부터) · 1개뿐이면 1위 그대로
 // v1.3: 급상승 배지·정렬(직전 수집 대비 몰 안 순위) · 최저가·N몰 라벨 · 롱프레스 빠른 비교 트레이 · 좌우 스와이프 품목 이동 · 카테고리 시트에서 기타 분리
 // v1.3.1: 쇼핑몰 14곳 → 21곳 (EQL · GS샵 · 신세계라이브쇼핑 · 뉴발란스 · 코오롱몰 · 폴더 · 옥션) — 몰 개수 문구는 feed.json 기준으로 자동
 // v1.3.2: 피드를 GitHub raw 라이브로 읽기 — 피드만 바뀐 커밋은 Vercel 재배포를 건너뛰어(app/vercel.json ignoreCommand)도 항상 최신 · 로컬(localhost)·오프라인·원격 실패 시 ./data/feed.json 폴백
+// v1.3.3: 자동 수집 커밋을 전용 feed 브랜치로 분리(Vercel 자동 배포 꺼짐 — app/vercel.json git.deploymentEnabled.feed=false → 배포 한도 소모 0) · 배포본은 feed raw 와 main raw 중 generatedAt 이 더 최신인 피드를 사용(갤럭시북이 아직 main 에 푸시해도 옛 피드로 안 굳음)
 
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.3.3';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -333,12 +334,15 @@ function buildCrossOffers() {
   }
 }
 
-/* ───────────── 피드 불러오기 (v1.3.2 — GitHub raw 라이브 + 로컬 폴백) ───────────── */
-// 배포본(Vercel)은 GitHub main 의 최신 app/data/feed.json 을 직접 읽는다 → 수집기가 feed.json 만 커밋한
-// 시간에는 Vercel 재배포(무료 일일 배포 한도) 없이도 사이트가 바로 최신이 된다.
-// 로컬 개발(localhost · file:) · 오프라인 · 원격 실패/타임아웃이면 배포본에 들어 있는 ./data/feed.json 으로 폴백.
+/* ───────────── 피드 불러오기 (v1.3.3 — feed 브랜치 raw 라이브 + main raw 비교 + 로컬 폴백) ───────────── */
+// 자동 수집 커밋은 전용 feed 브랜치에만 쌓이고 그 브랜치는 Vercel 자동 배포가 꺼져 있다(app/vercel.json git.deploymentEnabled.feed=false)
+// → 피드가 갱신돼도 Vercel 재배포(무료 Hobby 일일 배포 한도)를 쓰지 않는다.
+// 배포본(Vercel)은 feed 브랜치 raw 와 main 브랜치 raw 를 함께 받아 generatedAt 이 더 최신인 쪽을 쓴다
+// (갤럭시북 수집기가 아직 main 에 푸시하는 동안에도 옛 쪽으로 굳지 않게).
+// 로컬 개발(localhost · file:) · 네이티브 앱(os-app) · 오프라인 · 원격 실패/타임아웃이면 배포본에 들어 있는 ./data/feed.json 으로 폴백.
 const FEED_URL_LOCAL = './data/feed.json';
-const FEED_URL_REMOTE = 'https://raw.githubusercontent.com/seongjoocho/oneulshopping/main/app/data/feed.json';
+const FEED_URL_REMOTE_FEED = 'https://raw.githubusercontent.com/seongjoocho/oneulshopping/feed/app/data/feed.json';
+const FEED_URL_REMOTE_MAIN = 'https://raw.githubusercontent.com/seongjoocho/oneulshopping/main/app/data/feed.json';
 const FEED_REMOTE_TIMEOUT_MS = 3000;
 
 function isLocalDev() {
@@ -347,9 +351,22 @@ function isLocalDev() {
   return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
 }
 
+// 네이티브 앱(Capacitor)은 mobile/src/native.js 가 fetch('./data/feed.json') 를 가로채 siteUrl 원격 피드로 바꾼다 — 기존 경로 그대로 둔다
+function isNativeApp() {
+  return document.documentElement.classList.contains('os-app');
+}
+
 // GitHub raw 는 cache-control: max-age=300 → 분 단위 쿼리로 매분 새 URL 을 만들어 최신 파일을 바로 받는다
 function feedCacheBust() {
   return new Date().toISOString().slice(0, 16).replace(/\D/g, '');
+}
+
+// 피드가 갱신된 시각(ms) — feed raw 와 main raw 중 더 최신을 고르는 기준
+function feedTimeMs(data) {
+  const n = Number(data?.generatedAtMs);
+  if (Number.isFinite(n) && n > 0) return n;
+  const t = Date.parse(data?.generatedAt || '');
+  return Number.isFinite(t) ? t : 0;
 }
 
 async function fetchFeedJson(url, timeoutMs = 0) {
@@ -368,18 +385,28 @@ async function fetchFeedJson(url, timeoutMs = 0) {
 
 async function fetchFeed() {
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-  if (!isLocalDev() && !offline) {
-    try {
-      const remote = await fetchFeedJson(`${FEED_URL_REMOTE}?v=${feedCacheBust()}`, FEED_REMOTE_TIMEOUT_MS);
-      if (remote.products.length) return { data: remote, source: 'remote' };
-    } catch { /* 원격 실패·타임아웃 → 배포본의 로컬 피드로 폴백 */ }
+  if (!isLocalDev() && !isNativeApp() && !offline) {
+    const v = feedCacheBust();
+    const settled = await Promise.allSettled([
+      fetchFeedJson(`${FEED_URL_REMOTE_FEED}?v=${v}`, FEED_REMOTE_TIMEOUT_MS),
+      fetchFeedJson(`${FEED_URL_REMOTE_MAIN}?v=${v}`, FEED_REMOTE_TIMEOUT_MS),
+    ]);
+    const ok = settled
+      .map((r, i) => (r.status === 'fulfilled' && r.value.products.length
+        ? { data: r.value, branch: i === 0 ? 'feed' : 'main' } : null))
+      .filter(Boolean);
+    if (ok.length) {
+      ok.sort((a, b) => feedTimeMs(b.data) - feedTimeMs(a.data));   // 최신 피드 우선 (같으면 feed)
+      return { data: ok[0].data, source: 'remote', branch: ok[0].branch };
+    }
   }
-  return { data: await fetchFeedJson(FEED_URL_LOCAL), source: 'local' };
+  return { data: await fetchFeedJson(FEED_URL_LOCAL), source: 'local', branch: 'local' };
 }
 
 async function loadFeed(silent = false) {
-  const { data, source } = await fetchFeed();
+  const { data, source, branch } = await fetchFeed();
   document.documentElement.dataset.feedSource = source;   // 'remote' | 'local' (QA·디버그용)
+  document.documentElement.dataset.feedBranch = branch;   // 'feed' | 'main' | 'local'
   feed = expandFeed(data);
   productIndex = new Map(feed.products.map((p) => [p.id, p]));
   siteTotalById = new Map((feed.sites || []).map((s) => [s.id, Number(s.count) || 0]));

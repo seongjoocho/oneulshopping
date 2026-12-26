@@ -1,7 +1,8 @@
-# 오늘의쇼핑 (오쇼) v1.3.2 — 21곳 인기 상품 품목별 통합 랭킹
+# 오늘의쇼핑 (오쇼) v1.3.3 — 21곳 인기 상품 품목별 통합 랭킹
 
 > 저장소: <https://github.com/seongjoocho/oneulshopping> · 웹앱: `app/` (정적 · 빌드 없음) · 수집기: `collector/` (Node 18+ 무의존성)
 > 21개 쇼핑몰의 **공개 인기 랭킹**에서 상품명·가격·순위·원문 링크만 모아, **품목별(패딩·아우터·니트·긴팔·바지·신발·뷰티·리빙·식품) 통합 순위**로 보여 주는 웹 MVP입니다.
+> **v1.3.3 (2026-12-26)**: **feed 브랜치 분리 — Vercel 배포 한도 0** — 피드 자동 커밋을 전용 `feed` 브랜치로 옮기고 `app/vercel.json` 에 `"git": {"deploymentEnabled": {"feed": false}}` 추가(피드 갱신은 재배포 없음) · 배포본은 `feed` raw 와 `main` raw 를 함께 받아 `generatedAt` 이 더 최신인 쪽을 읽는다(3초 타임아웃 → `./data/feed.json` 폴백 · localhost/파일/네이티브 `os-app` 은 로컬 우선 · `<html data-feed-branch="feed|main|local">`) · 워크플로는 `feed` 브랜치에만 커밋·푸시(`main` 커밋 0) · `?v=133`.
 > **v1.3.2 (2026-12-26)**: **라이브 피드** — 배포본은 GitHub raw `main/app/data/feed.json` 을 직접 읽는다(성공 시 `<html data-feed-source="remote">` · 실패/3초 타임아웃/오프라인/로컬(localhost · file:)은 `./data/feed.json` 폴백) · `app/vercel.json` **ignoreCommand**: `data/feed.json` 만 바뀐 커밋은 Vercel 재빌드 생략(exit 0) · `index.html` preload 제거 → `preconnect`(raw.githubusercontent.com) · `?v=132`.
 > **v1.3.1 (2026-12-26)**: 쇼핑몰 **14곳 → 21곳** 확장 — 실측 통과한 7곳(**EQL · GS샵 · 신세계라이브쇼핑 · 뉴발란스 · 코오롱몰 · 폴더 · 옥션**) 추가(신규몰 몰당 최대 100건 · 폴더는 5페이지) · 옥션 EUC-KR 본문 디코드 · 쇼핑몰 시트 22개(전체+21곳) · 상태줄·제목 `21곳` · 폴더(신발 랭킹)·뉴발란스 모델코드 품목 보정 · `?v=131`.
 > **v1.3.0 (2026-12-26)**:  정렬 4단에 **`급상승`** 추가(직전 수집 대비 몰 안 순위 상승 폭 · 카드 배지 `▲12`/`NEW`) · 교차 상품 가격 아래 **`최저가 · N몰`** 라벨 · 카드 **롱프레스(380ms) 빠른 비교 트레이**(최대 3개 나란히 · 사진·몰·가격·할인률·바로가기) · **좌우 스와이프 품목 이동**(세로 스크롤 락 · 히어로/칩바 충돌 없음) · 2단 카테고리 시트에서 `기타` 대분류 분리 · 세션 복원(품목·스크롤·트레이) · `?v=130`.
@@ -43,12 +44,12 @@
 
 ```
 work/oneulshopping/
-├─ .github/workflows/collect.yml   매시 17분 자동 수집 → feed.json 커밋·푸시 (수동 실행 workflow_dispatch 가능)
+├─ .github/workflows/collect.yml   매시 17분 자동 수집 → app/data/feed.json 을 feed 브랜치에만 커밋·푸시 (main 커밋 없음 · workflow_dispatch 가능)
 ├─ app/                            웹앱 (정적, Vercel Root Directory)
 │  ├─ index.html                   단일 화면 (헤더 · 품목 칩 · 정렬 바 · 피드 · 글래스 독 · 쇼핑몰 시트)
 │  ├─ css/styles.css               Apple·Toss 미니멀 (라이트/다크 · 1px 헤어라인 · 26/20/16 라운드)
-│  ├─ js/app.js                    필터/정렬/저장함/최근 본/공유/테마/몰 시트/↑↓ 유리 버튼 (v1.3.2: GitHub raw 라이브 피드 + 로컬 폴백)
-│  ├─ vercel.json                  Vercel ignoreCommand — data/feed.json 만 바뀐 커밋은 재빌드 생략 (exit 0 = 빌드 취소, exit 1 = 빌드)
+│  ├─ js/app.js                    필터/정렬/저장함/최근 본/공유/테마/몰 시트/↑↓ 유리 버튼 (v1.3.3: feed·main raw 중 최신 피드 + 로컬 폴백)
+│  ├─ vercel.json                  Vercel ignoreCommand(피드만 바뀐 커밋 재빌드 생략) + git.deploymentEnabled.feed=false(feed 브랜치 자동 배포 끔)
 │  ├─ data/feed.json               수집 결과 (수집기가 갱신 · 배포본에서는 오프라인/실패 폴백용)
 │  ├─ fonts/PretendardVariable.woff2
 │  ├─ icons/                       favicon.svg · icon-192/512 · maskable · apple-touch-icon
@@ -154,14 +155,15 @@ python3 tools/capture_v131.py
 
 ## 자동 수집 · 배포
 
-- **GitHub Actions** `.github/workflows/collect.yml`: `cron: '17 * * * *'` (매시 17분 · 60분 간격 저부하) + `workflow_dispatch`. 테스트 → 수집 → `app/data/feed.json` 변경 시 자동 커밋·푸시.
-  - ⚠️ Pickle GitHub 연결(GitHub App)은 `workflows` 파일을 쓸 수 없어 이 파일만 저장소 히스토리에서 빠져 있습니다. GitHub 웹에서 파일을 1회 추가하세요: **Add file → Create new file → `.github/workflows/collect.yml`** → 내용은 `downloads/oneulshopping-collect.yml` 그대로 붙여넣기 → Commit.
+- **GitHub Actions** `.github/workflows/collect.yml`: `cron: '17 * * * *'` (매시 17분 · 60분 간격 저부하) + `workflow_dispatch`. 테스트 → 수집 → 바뀐 `app/data/feed.json` 을 **전용 `feed` 브랜치에만** 커밋·푸시한다(`main` 커밋 없음 → Vercel 재배포 0). 수집 전에 `origin/feed:app/data/feed.json` 을 먼저 받아 급상승(`rd`)·이전 상품 계산 기준으로 쓴다.
+  - ⚠️ Pickle GitHub 연결(GitHub App)은 `workflows` 파일을 쓸 수 없어 이 v1.3.3 워크플로 변경분만 저장소에 자동으로 올리지 못했다. GitHub 웹에서 <https://github.com/seongjoocho/oneulshopping/edit/main/.github/workflows/collect.yml> 을 열어 `downloads/oneulshopping-collect.yml` 내용으로 통째로 바꾸고 Commit 하세요. 그 전까지는 예전 워크플로가 `main` 으로 푸시하지만, 사이트가 feed·main 중 더 최신 `generatedAt` 을 고르므로 화면은 정상이다.
 - **Vercel**: 저장소를 연결하고 **Root Directory를 `app`** 으로 지정하면 빌드 없이 정적 배포됩니다 (Framework Preset: Other · Build Command 없음).
   - 순서: vercel.com → Add New → Project → `seongjoocho/oneulshopping` Import → Root Directory `app` → Deploy → **라이브 <https://oneulshopping-app.vercel.app/>** (배포됨 · HTTP 200).
-- **Vercel 무료(Hobby) 배포 한도 방지 (v1.3.2)**
-  - Hobby 한도는 **계정 전체 `Deployments Created per Day 100건`** (프로젝트별 아님). Vercel 문서상 **Ignored Build Step(`ignoreCommand`)으로 취소된 빌드도 배포 쿼터에 그대로 카운트**된다 → `ignoreCommand` 는 빌드 시간·슬롯만 아끼고 100건 한도 자체는 줄이지 못한다.
-  - 그래서 피드 갱신은 재배포 없이 **사이트가 직접 GitHub raw 를 읽는다**(`app.js` `FEED_URL_REMOTE` · 분 단위 캐시버스트 · 3초 타임아웃 후 `./data/feed.json` 폴백). `app/vercel.json` `ignoreCommand` 는 피드만 바뀐 커밋의 불필요한 빌드를 거른다(`VERCEL_GIT_PREVIOUS_SHA`(마지막 성공 배포) 우선 · 얕은 클론이라 없으면 `HEAD^` · 둘 다 없으면 안전하게 빌드).
-  - 한도를 실제로 줄이려면: ① Vercel 프로젝트가 한 저장소에 2개(`oneulshopping-app` · `oneulshopping-app-xi28`) 붙어 있으면 1개 삭제(대시보드) ② 피드 자동 커밋을 별도 브랜치(예: `feed`)로 옮기고 `"git": {"deploymentEnabled": {"feed": false}}` (`.github/` 워크플로 수정 필요) ③ 주기적 피드 커밋 횟수 줄이기.
+- **Vercel Hobby 배포 한도 차단 (v1.3.3 · feed 브랜치 분리)**
+  - 피드 자동 커밋은 `feed` 브랜치(데이터 전용 오펀 브랜치: `app/data/feed.json` + `app/vercel.json`)에만 쌓이고, `app/vercel.json` 의 `"git": {"deploymentEnabled": {"feed": false}}` 로 그 브랜치의 자동 배포를 끈다(Vercel 은 push 된 커밋의 `vercel.json` 을 읽으므로 `feed` 브랜치에도 `app/vercel.json` 이 들어 있다). **피드 갱신은 배포 한도를 0으로 소모.**
+  - 배포본은 `https://raw.githubusercontent.com/seongjoocho/oneulshopping/feed/app/data/feed.json` 과 `https://raw.githubusercontent.com/seongjoocho/oneulshopping/main/app/data/feed.json` 을 함께 받아 `generatedAt` 이 **더 최신**인 쪽을 쓴다(3초 타임아웃 · 둘 다 실패하면 `./data/feed.json` 폴백 · localhost/file:/네이티브 앱 `os-app` 은 로컬 우선). QA: `<html data-feed-source="remote|local" data-feed-branch="feed|main|local">`.
+  - Hobby 한도는 **계정 전체 `Deployments Created per Day 100건`** (프로젝트별 아님). Ignored Build Step(`ignoreCommand`)으로 취소된 빌드도 배포 쿼터에 카운트된다고 알려져 있어, 한도는 브랜치 분리로 없앴다. `ignoreCommand`(v1.3.2)는 그대로 둔다 — `main` 에 피드만 바뀐 커밋이 올라오면 빌드를 건너뛴다(`VERCEL_GIT_PREVIOUS_SHA` 우선 · 얕은 클론이라 없으면 `HEAD^` · 둘 다 없으면 안전하게 빌드).
+  - 갤럭시북 수집기가 아직 `main` 에 푸시해도 안전하다(사이트가 더 최신 `generatedAt` 을 고른다). PC 스크립트를 `feed` 로 옮기려면: 받을 때 `git fetch origin feed` 후 임시 worktree(`git worktree add --detach .feed origin/feed`)로 `app/data/feed.json` 만 커밋하고 `git -C .feed push origin HEAD:feed`.
 
 ## 화면 (v1.3)
 
