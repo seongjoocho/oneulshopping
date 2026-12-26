@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""오늘의쇼핑 v1.3.1 검증 + 스크린샷 (14곳 → 21곳 확장).
+"""오늘의쇼핑 v1.3.2 검증 + 스크린샷 (v1.3.1 21곳 확장 + v1.3.2 라이브 피드).
 
+- v1.3.2: 피드를 GitHub raw 라이브로 읽기(app.js) — 로컬 127.0.0.1 테스트는 ./data/feed.json 우선(data-feed-source="local") ·
+        app/vercel.json ignoreCommand(피드만 바뀐 커밋은 Vercel 재배포 생략) · ?v=132
 - v1.3.1: 쇼핑몰 21곳(EQL · GS샵 · 신세계라이브쇼핑 · 뉴발란스 · 코오롱몰 · 폴더 · 옥션 추가) ·
         쇼핑몰 시트 22개(전체 + 21곳) · 상태줄·제목 '21곳' · 옥션 EUC-KR 한글 정상 · 폴더 신발 분류 ·
         몰당 신규 상품 ≤ 100건(경량 유지) · 신규 7곳 필터 동작
@@ -49,7 +51,7 @@ for r in FEED["products"]:
 BY_ID = {p["id"]: p for p in PRODUCTS}
 SITE_NAME = {s["id"]: s["name"] for s in SITES}
 N_SITES = len(SITES)
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 for p in PRODUCTS:
     p["siteName"] = SITE_NAME[p["site"]]
 HAS_DELTA = HAS_RD_COL and any(isinstance(p["rd"], (int, float)) and not isinstance(p["rd"], bool) for p in PRODUCTS)

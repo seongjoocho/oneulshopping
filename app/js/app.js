@@ -1,11 +1,12 @@
-// 오늘의쇼핑(오쇼) v1.3.1 — 프론트엔드 (무의존성 ES 모듈)
-// 데이터: ./data/feed.json (수집기가 60분마다 갱신)
+// 오늘의쇼핑(오쇼) v1.3.2 — 프론트엔드 (무의존성 ES 모듈)
+// 데이터: 배포본은 GitHub main 의 최신 app/data/feed.json(GitHub raw)을 직접 읽고, 실패하면 ./data/feed.json 폴백 (수집기가 60분마다 갱신)
 // v1.2: 히어로 수동 스와이프 캐러셀(3장) · 3:4 사진 카드 그리드 · 2단 카테고리 시트
 // v1.2.1: 히어로 1번 슬라이드 상품은 그리드에서 제외(2위부터) · 1개뿐이면 1위 그대로
 // v1.3: 급상승 배지·정렬(직전 수집 대비 몰 안 순위) · 최저가·N몰 라벨 · 롱프레스 빠른 비교 트레이 · 좌우 스와이프 품목 이동 · 카테고리 시트에서 기타 분리
 // v1.3.1: 쇼핑몰 14곳 → 21곳 (EQL · GS샵 · 신세계라이브쇼핑 · 뉴발란스 · 코오롱몰 · 폴더 · 옥션) — 몰 개수 문구는 feed.json 기준으로 자동
+// v1.3.2: 피드를 GitHub raw 라이브로 읽기 — 피드만 바뀐 커밋은 Vercel 재배포를 건너뛰어(app/vercel.json ignoreCommand)도 항상 최신 · 로컬(localhost)·오프라인·원격 실패 시 ./data/feed.json 폴백
 
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.3.2';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -332,12 +333,53 @@ function buildCrossOffers() {
   }
 }
 
+/* ───────────── 피드 불러오기 (v1.3.2 — GitHub raw 라이브 + 로컬 폴백) ───────────── */
+// 배포본(Vercel)은 GitHub main 의 최신 app/data/feed.json 을 직접 읽는다 → 수집기가 feed.json 만 커밋한
+// 시간에는 Vercel 재배포(무료 일일 배포 한도) 없이도 사이트가 바로 최신이 된다.
+// 로컬 개발(localhost · file:) · 오프라인 · 원격 실패/타임아웃이면 배포본에 들어 있는 ./data/feed.json 으로 폴백.
+const FEED_URL_LOCAL = './data/feed.json';
+const FEED_URL_REMOTE = 'https://raw.githubusercontent.com/seongjoocho/oneulshopping/main/app/data/feed.json';
+const FEED_REMOTE_TIMEOUT_MS = 3000;
+
+function isLocalDev() {
+  if (location.protocol === 'file:') return true;
+  const h = location.hostname;
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+}
+
+// GitHub raw 는 cache-control: max-age=300 → 분 단위 쿼리로 매분 새 URL 을 만들어 최신 파일을 바로 받는다
+function feedCacheBust() {
+  return new Date().toISOString().slice(0, 16).replace(/\D/g, '');
+}
+
+async function fetchFeedJson(url, timeoutMs = 0) {
+  const ctrl = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : 0;
+  try {
+    const res = await fetch(url, ctrl ? { cache: 'no-store', signal: ctrl.signal } : { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data || !Array.isArray(data.products)) throw new Error('데이터 형식 오류');
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchFeed() {
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (!isLocalDev() && !offline) {
+    try {
+      const remote = await fetchFeedJson(`${FEED_URL_REMOTE}?v=${feedCacheBust()}`, FEED_REMOTE_TIMEOUT_MS);
+      if (remote.products.length) return { data: remote, source: 'remote' };
+    } catch { /* 원격 실패·타임아웃 → 배포본의 로컬 피드로 폴백 */ }
+  }
+  return { data: await fetchFeedJson(FEED_URL_LOCAL), source: 'local' };
+}
+
 async function loadFeed(silent = false) {
-  // index.html 의 <link rel="preload" href="./data/feed.json" as="fetch" crossorigin="anonymous"> 와 같은 주소로 요청해 프리로드를 그대로 쓴다
-  const res = await fetch('./data/feed.json', { cache: 'no-store' });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json();
-  if (!data || !Array.isArray(data.products)) throw new Error('데이터 형식 오류');
+  const { data, source } = await fetchFeed();
+  document.documentElement.dataset.feedSource = source;   // 'remote' | 'local' (QA·디버그용)
   feed = expandFeed(data);
   productIndex = new Map(feed.products.map((p) => [p.id, p]));
   siteTotalById = new Map((feed.sites || []).map((s) => [s.id, Number(s.count) || 0]));

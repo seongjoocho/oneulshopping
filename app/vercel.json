@@ -1,0 +1,4 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "ignoreCommand": "b=\"$VERCEL_GIT_PREVIOUS_SHA\"; git cat-file -e \"$b^{commit}\" 2>/dev/null || { git rev-parse -q --verify HEAD^ >/dev/null 2>&1 || exit 1; b=HEAD^; }; git diff --quiet \"$b\" HEAD -- . ':!data/feed.json'"
+}
