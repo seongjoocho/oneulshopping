@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classify, visibleCategories } from './classify.mjs';
-import { markCross, computeScores, dedupeProducts, isBundleName, GUIDE, WEIGHTS } from './ranking.mjs';
+import { markCross, computeScores, dedupeProducts, isBundleName, attachRankDeltas, GUIDE, WEIGHTS } from './ranking.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_OUT = path.resolve(__dirname, '../app/data/feed.json');
@@ -767,6 +767,9 @@ export async function collect({ only = null, prevFeed = null, log = console.log 
 
   markCross(deduped);
   computeScores(deduped);
+  // v1.3 급상승 — 직전 feed.json 과 '몰 안 순위'를 비교해 상승 자리 수(rd)를 넣는다 (네트워크 요청 추가 없음)
+  const deltaInfo = attachRankDeltas(deduped, prevFeed, new Map(siteReports.map((s) => [s.id, Number(s.count) || 0])));
+  if (prevFeed) log(`  · 급상승 비교 ${deltaInfo.matched}건 (직전 ${deltaInfo.prevAt ? kstIso(new Date(deltaInfo.prevAt)).slice(11, 16) : '?'} 대비 · 신규 진입 ${deduped.length - deltaInfo.matched}건)`);
   deduped.sort((a, b) => b.score - a.score || b.pct - a.pct || String(a.id).localeCompare(String(b.id)));
 
   const categories = visibleCategories(deduped);
@@ -774,9 +777,10 @@ export async function collect({ only = null, prevFeed = null, log = console.log 
   const failSites = siteReports.length - okSites;
   const feed = {
     app: '오늘의쇼핑',
-    version: '1.1.1',
+    version: '1.3.0',
     generatedAt: kstIso(),
     generatedAtMs: Date.now(),
+    prevAt: deltaInfo.prevAt,
     totals: {
       products: deduped.length,
       sitesTotal: siteReports.length,
@@ -798,7 +802,8 @@ export async function collect({ only = null, prevFeed = null, log = console.log 
 /* ───────────── 피드 저장 형식 (v1.1: 가벼운 열 기반 JSON) ───────────── */
 
 // 상품 1건을 배열 한 줄로 — 키 이름 반복을 없애 feed.json을 500KB → 260KB대로 줄인다.
-export const FEED_COLS = ['id', 'site', 'brand', 'name', 'price', 'orig', 'disc', 'img', 'url', 'cat', 'cross', 'pct', 'score', 'hot', 'bundle'];
+// v1.3: 맨 끝에 rd(직전 대비 몰 안 순위 상승 자리 수 · null=신규 진입) 한 열만 추가한다.
+export const FEED_COLS = ['id', 'site', 'brand', 'name', 'price', 'orig', 'disc', 'img', 'url', 'cat', 'cross', 'pct', 'score', 'hot', 'bundle', 'rd'];
 
 export function encodeFeed(feed) {
   const siteIdx = new Map((feed.sites || []).map((s, i) => [s.id, i]));
@@ -821,6 +826,7 @@ export function encodeFeed(feed) {
       p.score || 0,
       p.hot ? 1 : 0,
       p.bundle ? 1 : 0,
+      typeof p.rankDelta === 'number' ? p.rankDelta : null,
     ];
   });
   const { guide, weights, ...rest } = feed;
@@ -854,6 +860,8 @@ export function decodeFeed(data) {
       score: o.score ?? 0,
       hot: !!o.hot,
       bundle: !!o.bundle,
+      // v1.3: rd 열이 없는 구버전 피드는 undefined(비교 정보 없음), null 은 신규 진입
+      rankDelta: data.cols.includes('rd') ? (o.rd ?? null) : undefined,
     };
   });
   const { cols, ...rest } = data;

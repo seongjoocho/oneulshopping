@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="preload" href="./fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="./data/feed.json" as="fetch" crossorigin="anonymous">
-  <link rel="stylesheet" href="./css/styles.css?v=121">
+  <link rel="stylesheet" href="./css/styles.css?v=130">
 </head>
 <body>
   <div class="app" id="app">
@@ -58,6 +58,7 @@
             <button class="seg-btn is-on" type="button" data-sort="score" aria-pressed="true">종합</button>
             <button class="seg-btn" type="button" data-sort="popular" aria-pressed="false">인기순</button>
             <button class="seg-btn" type="button" data-sort="discount" aria-pressed="false">할인순</button>
+            <button class="seg-btn" type="button" data-sort="rising" aria-pressed="false">급상승</button>
           </div>
           <div class="qf-group" role="group" aria-label="빠른 필터">
             <button class="qf" id="hotChip" type="button" aria-pressed="false"><span class="qf-bolt" aria-hidden="true">⚡</span>지금 화제</button>
@@ -151,9 +152,27 @@
       </div>
     </div>
 
+    <!-- ───────── 빠른 비교 트레이 (상품 카드 길게 누르기) ───────── -->
+    <section class="tray" id="tray" aria-label="빠른 비교 트레이" hidden>
+      <div class="tray-head">
+        <span class="tray-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h7M4 17h7M13 7h7M13 17h7"/><path d="M8 4v6M16 14v6"/></svg>빠른 비교 <b id="trayCount">0</b><i>/3</i></span>
+        <button class="tray-clear" id="trayClear" type="button">비우기</button>
+        <button class="tray-close" id="trayClose" type="button" aria-label="빠른 비교 닫기" title="닫기">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="tray-grid" id="trayGrid" role="list" aria-label="비교할 상품"></div>
+    </section>
+
+    <!-- ───────── 좌우 스와이프 품목 이동 안내 ───────── -->
+    <div class="swipe-hint" id="swipeHint" aria-hidden="true">
+      <span class="swipe-pill prev" id="swipePrev"></span>
+      <span class="swipe-pill next" id="swipeNext"></span>
+    </div>
+
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=121"></script>
+  <script type="module" src="./js/app.js?v=130"></script>
 </body>
 </html>

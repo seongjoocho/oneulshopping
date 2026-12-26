@@ -14,6 +14,7 @@ import { classify, visibleCategories, CATEGORY_IDS } from './classify.mjs';
 import {
   percentile, reviewNorm, discountNorm, crossNorm, scoreProduct, computeScores, isHot,
   markCross, sortProducts, brandKey, nameTokens, dedupeProducts, isBundleName, colorFreeName, BUNDLE_PENALTY,
+  attachRankDeltas, riseRatio,
 } from './ranking.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -754,4 +755,77 @@ test('v1.1.1 종합 점수: 묶음 상품(연합전·기획전·모음전)은 -1
   assert.equal(Math.round((normal.score - bundle.score) * 10) / 10, BUNDLE_PENALTY);
   assert.equal(scoreProduct({ ...base, bundle: true }), scoreProduct({ ...base, bundle: false }) - BUNDLE_PENALTY);
   assert.deepEqual(sortProducts(list, 'score').map((x) => x.id), ['n', 'b']);
+});
+
+/* ═════════════ v1.3 회귀 — 급상승(직전 스냅샷 대비 몰 안 순위 변화) ═════════════ */
+
+test('v1.3 급상승: 직전 대비 몰 안 순위 상승/하락/그대로/신규 진입을 pct 로 역산한다', () => {
+  // 몰 전체 100건: 1위 pct=1.0 · 11위 pct=0.898… · 61위 pct=0.394
+  const prevFeed = {
+    generatedAtMs: 1000,
+    sites: [{ id: 'musinsa', count: 100 }, { id: 'wconcept', count: 200 }],
+    products: [
+      { id: 'musinsa:a', pct: 0.394 },   // 직전 61위
+      { id: 'musinsa:b', pct: 0.9 },     // 직전 11위
+      { id: 'musinsa:c', pct: 0.5 },     // 직전 51위 → 그대로
+      { id: 'wconcept:w', pct: 0.0 },    // 직전 200위
+    ],
+  };
+  const products = [
+    { id: 'musinsa:a', site: 'musinsa', siteTotal: 100, pct: 0.9 },     // 11위로 상승 ▲50
+    { id: 'musinsa:b', site: 'musinsa', siteTotal: 100, pct: 0.394 },   // 61위로 하락 ▼50
+    { id: 'musinsa:c', site: 'musinsa', siteTotal: 100, pct: 0.5 },     // 그대로
+    { id: 'musinsa:new', site: 'musinsa', siteTotal: 100, pct: 0.99 },  // 직전에 없음 → null
+    { id: 'wconcept:w', site: 'wconcept', siteTotal: 200, pct: 1.0 },   // 200위 → 1위 ▲199
+  ];
+  const info = attachRankDeltas(products, prevFeed);
+  assert.equal(info.matched, 4);
+  assert.equal(info.prevAt, 1000);
+  assert.equal(products[0].rankDelta, 50);
+  assert.equal(products[1].rankDelta, -50);
+  assert.equal(products[2].rankDelta, 0);
+  assert.equal(products[3].rankDelta, null);
+  assert.equal(products[4].rankDelta, 199);
+});
+
+test('v1.3 급상승: 직전 스냅샷이 없으면 모두 null(신규) · riseRatio 는 몰 규모와 무관한 비율', () => {
+  const products = [{ id: 'musinsa:a', site: 'musinsa', siteTotal: 100, pct: 0.9 }];
+  const info = attachRankDeltas(products, null);
+  assert.equal(info.matched, 0);
+  assert.equal(info.prevAt, null);
+  assert.equal(products[0].rankDelta, null);
+  // 11위→1위(89자리/99) vs 200위→100위(100자리/199) — 비율로 비교하면 89자리 쪽이 더 큰 상승
+  const small = { rankDelta: 89, siteTotal: 100 };
+  const big = { rankDelta: 100, siteTotal: 200 };
+  assert.ok(riseRatio(small) > riseRatio(big));
+  assert.equal(riseRatio({ rankDelta: -10, siteTotal: 100 }), 0);
+  assert.equal(riseRatio({ rankDelta: null, siteTotal: 100 }), 0);
+});
+
+test('v1.3 피드 형식: rd(상승 자리 수)·prevAt 이 encode/decode 라운드트립 · rd 열 없는 구버전 피드는 undefined', () => {
+  const feed = {
+    app: '오늘의쇼핑', version: '1.3.0', generatedAtMs: 2, prevAt: 1,
+    totals: { products: 3, sitesTotal: 1, sitesOk: 1, sitesFail: 0, sample: 0 },
+    categories: [{ id: 'all', label: '전체', count: 3 }],
+    sites: [{ id: 'musinsa', name: '무신사', ok: true, count: 10 }],
+    products: [
+      { id: 'musinsa:1', site: 'musinsa', siteName: '무신사', brand: '', name: 'A', price: 1000, originalPrice: null, discountRate: 0, image: '', url: 'u1', category: 'knit', crossCount: 1, pct: 1, score: 90, hot: false, bundle: false, rankDelta: 12 },
+      { id: 'musinsa:2', site: 'musinsa', siteName: '무신사', brand: '', name: 'B', price: 1000, originalPrice: null, discountRate: 0, image: '', url: 'u2', category: 'knit', crossCount: 1, pct: 0.5, score: 80, hot: false, bundle: false, rankDelta: null },
+      { id: 'musinsa:3', site: 'musinsa', siteName: '무신사', brand: '', name: 'C', price: 1000, originalPrice: null, discountRate: 0, image: '', url: 'u3', category: 'knit', crossCount: 1, pct: 0.2, score: 70, hot: false, bundle: false, rankDelta: -3 },
+    ],
+  };
+  const enc = encodeFeed(feed);
+  assert.equal(enc.cols[enc.cols.length - 1], 'rd');
+  assert.equal(enc.cols.length, 16);
+  assert.deepEqual(enc.products.map((r) => r[15]), [12, null, -3]);
+  assert.equal(enc.prevAt, 1);
+  const dec = decodeFeed(JSON.parse(JSON.stringify(enc)));
+  assert.equal(dec.prevAt, 1);
+  assert.deepEqual(dec.products.map((p) => p.rankDelta), [12, null, -3]);
+  // rd 열이 없는 v1.1·v1.2 피드 → undefined (비교 정보 자체가 없음 · 앱은 인기 기준 대체)
+  const old = JSON.parse(JSON.stringify(enc));
+  old.cols = old.cols.slice(0, 15);
+  old.products = old.products.map((r) => r.slice(0, 15));
+  const oldDec = decodeFeed(old);
+  assert.equal(oldDec.products[0].rankDelta, undefined);
 });

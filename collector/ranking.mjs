@@ -362,6 +362,47 @@ export function computeScores(products) {
   return products;
 }
 
+/* ───────────── 급상승 — 직전 스냅샷 대비 몰 안 순위 변화 (v1.3) ───────────── */
+
+/**
+ * 직전 스냅샷 대비 '몰 안 순위' 변화를 p.rankDelta 에 채운다 (v1.3 · 추가 요청 0회).
+ *   rankDelta = 직전 몰 안 순위 − 이번 몰 안 순위  ( +12 = 12자리 상승 · −3 = 3자리 하락 · 0 = 그대로 )
+ *   rankDelta = null  → 직전 스냅샷에 없던 상품(새로 랭킹 진입)
+ *
+ * feed.json 에는 몰 안 순위(rank)를 저장하지 않고 백분위(pct)만 저장하므로,
+ *   순위 = round(몰 전체 건수 − pct × (몰 전체 건수 − 1)) 로 역산해 비교한다.
+ *   (percentile(rank, total) = (total − rank) / (total − 1) 의 역함수)
+ *
+ * @param {Array} products  이번 스냅샷 상품 (pct, site, siteTotal 사용)
+ * @param {Object|null} prevFeed  직전 feed.json (decodeFeed 한 객체 배열)
+ * @param {Map<string, number>|null} siteTotals  이번 스냅샷의 몰별 전체 건수 (없으면 p.siteTotal 사용)
+ */
+export function attachRankDeltas(products, prevFeed, siteTotals = null) {
+  const prev = new Map();
+  for (const p of prevFeed?.products || []) prev.set(p.id, p);
+  const prevTotals = new Map();
+  for (const s of prevFeed?.sites || []) prevTotals.set(s.id, Number(s.count) || 0);
+
+  const totalOf = (p) => Number(p.siteTotal) || (siteTotals && siteTotals.get(p.site)) || prevTotals.get(p.site) || 0;
+  const curTotals = new Map();
+  for (const p of products) {
+    if (!curTotals.has(p.site)) curTotals.set(p.site, totalOf(p));
+  }
+
+  let matched = 0;
+  for (const p of products) {
+    const q = prev.get(p.id);
+    const curTotal = Number(p.siteTotal) || (siteTotals && siteTotals.get(p.site)) || curTotals.get(p.site) || 0;
+    if (!q || typeof q.pct !== 'number' || !curTotal) { p.rankDelta = null; continue; }
+    const prevTotal = prevTotals.get(p.site) || curTotal;
+    const rankNow = Math.round(curTotal - (Number(p.pct) || 0) * (curTotal - 1));
+    const rankPrev = Math.round(prevTotal - q.pct * (prevTotal - 1));
+    p.rankDelta = rankPrev - rankNow;
+    matched += 1;
+  }
+  return { matched, prevAt: prevFeed?.generatedAtMs || null };
+}
+
 /* ───────────── 정렬 ───────────── */
 
 const byid = (a, b) => String(a.id).localeCompare(String(b.id));
@@ -376,7 +417,17 @@ export const SORTS = {
   discount: (a, b) => bundleRank(a) - bundleRank(b) || (b.discountRate || 0) - (a.discountRate || 0) || b.score - a.score || byid(a, b),
   // 교차 인기순 — 여러 몰 동시 인기 상품 우선
   cross: (a, b) => (b.crossCount || 1) - (a.crossCount || 1) || b.score - a.score || byid(a, b),
+  // 급상승 — 몰 규모와 무관하게 '몰 안 순위 상승 폭' 비율이 큰 순 (신규 진입은 null → 뒤로)
+  rising: (a, b) => (riseRatio(b) - riseRatio(a)) || b.score - a.score || byid(a, b),
 };
+
+/** 몰 안 순위 상승 비율(0~1) — 서로 다른 몰 규모를 공평하게 비교 */
+export function riseRatio(p) {
+  if (typeof p.rankDelta !== 'number' || !p.rankDelta) return 0;
+  const total = Number(p.siteTotal) || 0;
+  if (!total || total < 2) return 0;
+  return Math.max(0, p.rankDelta / (total - 1));
+}
 
 export function sortProducts(products, sortKey = 'score') {
   const cmp = SORTS[sortKey] || SORTS.score;
