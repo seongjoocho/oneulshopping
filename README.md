@@ -1,7 +1,8 @@
-# 오늘의쇼핑 (오쇼) v1.4.1 — 22곳 인기 상품 품목별 통합 랭킹
+# 오늘의쇼핑 (오쇼) v1.5.0 — 22곳 인기 상품 품목별 통합 랭킹
 
 > 저장소: <https://github.com/seongjoocho/oneulshopping> · 웹앱: `app/` (정적 · 빌드 없음) · 수집기: `collector/` (Node 18+ 무의존성)
 > 22개 쇼핑몰의 **공개 인기 랭킹**에서 상품명·가격·순위·원문 링크만 모아, **품목별(패딩·아우터·니트·긴팔·바지·신발·뷰티·리빙·식품) 통합 순위**로 보여 주는 웹 MVP입니다.
+> **v1.5.0 (2026-12-27)**: **2단 카테고리 확장 + 브랜드 필터** (기존 feed.json 의 name·brand·cat 만으로 클라이언트 분류 · 수집기·백엔드 변경 0 · 추가 크롤링 0) — 대분류 7개(전체·의류·슈즈·가방·모자·잡화·뷰티·라이프·푸드·기타) → 2번째 줄 **소분류 칩**(실시간 건수 표시 · 3건 이상만 · 빈 칸 0): 의류=아우터·니트·상의·바지·스커트·원피스·홈웨어·언더웨어 / 가방·모자·잡화=가방·모자·액세서리 / 뷰티=스킨케어·메이크업·클렌징·프래그런스·헤어·바디 / 슈즈=스니커즈·부츠·슬리퍼·샌들·로퍼·구두·기타 / 라이프·푸드=리빙·식품. **아우터**를 고르면 2번째 줄이 세부유형 칩(패딩·코트·자켓·점퍼·플리스·무스탕·바람막이·베스트 8개 · 우선순위 1개 배정 · 뒤로가기·아우터 전체)으로 전환 · 기존 `other` 중 가방·모자·액세서리·스커트·원피스·홈웨어·언더웨어·팬츠·니트·상의를 제목 키워드로 구출(티켓·발찌·플로피햇·주방·가구·가전 같은 0~2건 잡화는 칸 없음 · 남은 47건은 기타) · **브랜드 필터** 3번째 줄: 현재 카테고리 기준 5건 이상·건수순 상위 40개 칩(다중 선택·토글·선택 칩 항상 표시) + `브랜드 >`·`더보기` **브랜드 검색 시트**(전체 브랜드 600여 개 검색·복수 선택·건수 배지·초기화/적용 · 현재 카테고리 밖 브랜드는 '이 카테고리 0개' 비활성) + 브랜드 필터 중 `브랜드 미표기 상품(폴더 등)은 필터에서 제외돼요` 안내 + 1탭 `전체 초기화` · 하단 독 `카테고리` **2열 시트**(왼쪽 대분류 / 오른쪽 소분류+건수 · 의류는 아우터 세부유형까지 · 29CM식) · 딥링크 `?brand=`(쉼표 구분 다중) 추가, `?cat=`은 새 대분류·소분류·아우터 유형과 v1.4.1 키(padding·outer·knit·longsleeve·pants·shoes·other·beauty·living·food·fashion) 모두 지원 · 색상 도트 필터는 **제외**(제목 색상어 16% → 4/4 보류) · `?v=150`.
 > **v1.4.2 (2026-12-26 · 수집기)**: **지그재그 curl 폴백** — 갤럭시북(국내 IP)에서 Node `fetch`(undici TLS 지문)가 지그재그 CloudFront 에서 `HTTP 200 · 0B` 를 받음(같은 네트워크 PowerShell `Invoke-WebRequest` 는 211,819B · 상품 326건) → 지그재그 전용으로 **Node fetch 먼저 → 응답이 1,000자 미만(또는 오류)이면 `curl.exe`(win32)/`curl` 로 같은 공개 페이지 1회 폴백**(`-sS -L -m 20 -A UA -H 'Accept-Language: ko-KR,ko;q=0.9' -H 'Accept: text/html,application/xhtml+xml'` · `-w` 로 HTTP 상태 마커 · `maxBuffer` 8MB · `execFileSync` 인자 배열 = 셸 없음) → 그래도 0B(해외 IP · GitHub Actions)면 기존 `e.skip=true` 그대로(직전 목록 유지). curl 이 403 차단 페이지를 주면 채택하지 않음 · 다른 21곳 무변경 · 단위 테스트 8개 추가(87 → 95).
 > **v1.4.1 (2026-12-26)**: **교차 프로모 필 + OG 카드 + 딥링크** — 헤더 바로 아래 얇은 Apple 톤 필 `🔥 오늘의탑 인기글 →`(https://oneultop.vercel.app/?utm_source=oneulshopping&utm_medium=cross_ribbon · 새 창 · 랭킹 탭에서만 · `html.os-app` 앱에서는 CSS로 숨김 · 데스크톱 ≥680px에서는 부제 `에펨 · 더쿠 · 클리앙 등 15곳` 노출) · `index.html`에 OpenGraph(`og:title`·`og:description`·`og:url`=`https://oneulshopping-app.vercel.app/`·`og:image`=`https://oneulshopping-app.vercel.app/icons/icon-512.png` 512×512·`og:type`) + `twitter:card=summary` · **딥링크** `?cat=`(패딩·아우터·니트·긴팔·바지·신발·기타·뷰티·리빙·식품·`all` 또는 대분류 `fashion`·`beauty`·`life`·`etc`) · `?sort=`(`score`·`popular`·`discount`·`rising`) · 해시(`#cat=knit&sort=rising`)도 동일 · 초기 로드에서 세션 복원보다 우선하고 localStorage 정렬 설정은 덮어쓰지 않음 · `?v=141`.
 > **v1.4.0 (2026-12-26)**: **22번째 쇼핑몰 지그재그 추가** — `zigzag.kr/categories/-1` 의 `__NEXT_DATA__` 안 `CnvProductCard` JSON(상품명·판매가·정가·할인율·리뷰·샵·이미지)을 중괄호 매칭으로 추출(따옴표 이스케이프·JSON 깨짐도 폴백) · **국내 IP(갤럭시북) 실측 20건** · 해외 IP 에서 CloudFront 가 `HTTP 200 · 0B` 만 돌려주면 **실패로 세지 않고 건너뛰고(skip) 직전 피드의 지그재그 상품을 유지** · 이어받은 상품의 `pct → rank·siteTotal` 복원(점수 0 으로 무너지던 버그 수정) · 제목·설명·매니페스트 `22곳` · `?v=140`.
@@ -53,7 +54,7 @@ work/oneulshopping/
 ├─ app/                            웹앱 (정적, Vercel Root Directory)
 │  ├─ index.html                   단일 화면 (헤더 · 품목 칩 · 정렬 바 · 피드 · 글래스 독 · 쇼핑몰 시트)
 │  ├─ css/styles.css               Apple·Toss 미니멀 (라이트/다크 · 1px 헤어라인 · 26/20/16 라운드)
-│  ├─ js/app.js                    필터/정렬/저장함/최근 본/공유/테마/몰 시트/↑↓ 유리 버튼/딥링크 (?cat=·?sort=) (v1.4.1 · 피드는 feed·main raw 중 최신 + 로컬 폴백)
+│  ├─ js/app.js                    필터/정렬/저장함/최근 본/공유/테마/몰 시트/↑↓ 유리 버튼/딥링크 (?cat=·?brand=·?sort=) · 2단 카테고리 분류기 · 브랜드 필터 (v1.5.0 · 피드는 feed·main raw 중 최신 + 로컬 폴백)
 │  ├─ vercel.json                  Vercel ignoreCommand(피드만 바뀐 커밋 재빌드 생략) + git.deploymentEnabled.feed=false(feed 브랜치 자동 배포 끔)
 │  ├─ data/feed.json               수집 결과 (수집기가 갱신 · 배포본에서는 오프라인/실패 폴백용)
 │  ├─ fonts/PretendardVariable.woff2
@@ -71,6 +72,7 @@ work/oneulshopping/
 │  ├─ parsers.test.mjs             단위 테스트 95개 (node --test · 지그재그 17개 포함)
 │  ├─ backfill.mjs                 v1.3 최초 배포용 rd(급상승 자리 수) 백필 스크립트
 │  └─ fixtures/                    실제 응답을 잘라 만든 테스트 픽스처 (388KB · 신규 7곳 포함)
+├─ tools/capture_v150.py           Playwright 검증 92항목 (라이브 feed 브랜치 22/22 · 대분류→소분류→아우터 유형 · 브랜드 칩/검색 시트 · 2열 카테고리 시트 · 딥링크 ?cat=·?brand=·?sort= · 회귀) + v1.5.0 스크린샷 4장
 ├─ tools/capture_v141.py           Playwright 검증 20항목 (OG 메타 · 교차 프로모 필 390/1280 · os-app 숨김 · 딥링크 ?cat=·?sort=·# · 세션/localStorage 우선순위) + 스크린샷
 ├─ tools/capture_v131.py           Playwright 검증 170항목 + v1.3.1 화면 스크린샷 (22malls · 지그재그 · auction · v1.3 이하 회귀 포함 · 버전은 app.js 에서 읽음)
 ├─ tools/capture_v13.py            Playwright 검증 162항목 + v1.3 스크린샷 (이전 버전)

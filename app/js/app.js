@@ -1,4 +1,4 @@
-// 오늘의쇼핑(오쇼) v1.4.1 — 프론트엔드 (무의존성 ES 모듈)
+// 오늘의쇼핑(오쇼) v1.5.0 — 프론트엔드 (무의존성 ES 모듈)
 // 데이터: 배포본은 GitHub feed 브랜치의 최신 app/data/feed.json(GitHub raw)과 main 브랜치 raw 를 함께 받아 generatedAt 이 더 최신인 쪽을 쓴다 — 둘 다 실패하면 ./data/feed.json 폴백 (수집기가 60분마다 갱신)
 // v1.2: 히어로 수동 스와이프 캐러셀(3장) · 3:4 사진 카드 그리드 · 2단 카테고리 시트
 // v1.2.1: 히어로 1번 슬라이드 상품은 그리드에서 제외(2위부터) · 1개뿐이면 1위 그대로
@@ -7,25 +7,46 @@
 // v1.3.2: 피드를 GitHub raw 라이브로 읽기 — 피드만 바뀐 커밋은 Vercel 재배포를 건너뛰어(app/vercel.json ignoreCommand)도 항상 최신 · 로컬(localhost)·오프라인·원격 실패 시 ./data/feed.json 폴백
 // v1.3.3: 자동 수집 커밋을 전용 feed 브랜치로 분리(Vercel 자동 배포 꺼짐 — app/vercel.json git.deploymentEnabled.feed=false → 배포 한도 소모 0) · 배포본은 feed raw 와 main raw 중 generatedAt 이 더 최신인 피드를 사용(갤럭시북이 아직 main 에 푸시해도 옛 피드로 안 굳음)
 // v1.4.0: 22번째 쇼핑몰 지그재그 추가(수집기 전용 변경 · 화면은 feed.json 기준으로 자동) — 해외 IP 에서는 지그재그가 200 0B 라 건너뛰고 직전 목록 유지
-// v1.4.1: 교차 프로모 필(오늘의탑 인기글 → · 앱 os-app 에서는 숨김) · 딥링크 ?cat=·?sort=(또는 #cat=·#sort=) 초기 로드 적용 · OpenGraph/Twitter 카드 메타(index.html) · ?v=141
+// v1.4.1: 교차 프로모 필(오늘의탑 인기글 → · 앱 os-app 에서는 숨김) · 딥링크 ?cat=·?sort=(또는 #cat=·#sort=) 초기 로드 적용 · OpenGraph/Twitter 카드 메타(index.html)
+// v1.5.0: 2단 카테고리 확장(대분류 7개 → 소분류 → 아우터 세부유형) · 기존 name·brand·cat 만으로 클라이언트 분류(수집기/백엔드 변경 0)
+//         · 브랜드 필터(브랜드 > 가로 칩 ≥5건 상위 40개 + 검색 바텀시트 전체 브랜드 복수선택) · 딥링크 ?brand= · 3건 미만 분류는 자동 숨김 · ?v=150
 
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.5.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-const CAT_LABEL = { all: '전체', padding: '패딩', outer: '아우터', knit: '니트', longsleeve: '긴팔', pants: '바지', shoes: '신발', other: '기타', beauty: '뷰티', living: '리빙', food: '식품' };
-
-// 2단 카테고리 — 왼쪽 대분류 / 오른쪽 중분류(실제 feed.json 의 상품 category id 와 1:1)
-// v1.3: 잡화(other · '기타')는 패션에서 빼내 '기타' 대분류로 따로 분리 — 패션은 패딩·아우터·니트·긴팔·바지·신발만
-const CAT_ORDER = ['padding', 'outer', 'knit', 'longsleeve', 'pants', 'shoes', 'other', 'beauty', 'living', 'food'];
-const MAJORS = [
-  { id: 'all', label: '전체', cats: CAT_ORDER },
-  { id: 'fashion', label: '패션', cats: ['padding', 'outer', 'knit', 'longsleeve', 'pants', 'shoes'] },
-  { id: 'beauty', label: '뷰티', cats: ['beauty'] },
-  { id: 'life', label: '라이프·푸드', cats: ['living', 'food'] },
-  { id: 'etc', label: '기타', cats: ['other'] },
+// v1.5.0 — 대분류(가로 칩 1줄) · 소분류(2번째 줄) · 아우터 세부유형(아우터 선택 시 2번째 줄) · 브랜드 필터
+const MACROS = [
+  { id: 'all', label: '전체' },
+  { id: 'apparel', label: '의류' },
+  { id: 'shoes', label: '슈즈' },
+  { id: 'acc', label: '가방·모자·잡화' },
+  { id: 'beauty', label: '뷰티' },
+  { id: 'life', label: '라이프·푸드' },
+  { id: 'etc', label: '기타' },
 ];
-const MAJOR_OF = Object.fromEntries(MAJORS.filter((m) => m.id !== 'all').flatMap((m) => m.cats.map((c) => [c, m.id])));
+const MACRO_LABEL = Object.fromEntries(MACROS.map((m) => [m.id, m.label]));
+const SUB_LABEL = {
+  outer: '아우터', knit: '니트', top: '상의', pants: '바지', skirt: '스커트', onepiece: '원피스', homewear: '홈웨어', underwear: '언더웨어',
+  bag: '가방', hat: '모자', accessory: '액세서리',
+  skincare: '스킨케어', makeup: '메이크업', cleansing: '클렌징', fragrance: '프래그런스', hairbody: '헤어·바디', beauty_etc: '기타',
+  sneakers: '스니커즈', boots: '부츠', slipper: '슬리퍼·샌들', loafer: '로퍼·구두', shoes_etc: '기타',
+  living: '리빙', food: '식품',
+};
+const SUB_ORDER = {
+  apparel: ['outer', 'knit', 'top', 'pants', 'skirt', 'onepiece', 'homewear', 'underwear'],
+  acc: ['bag', 'hat', 'accessory'],
+  beauty: ['skincare', 'makeup', 'cleansing', 'fragrance', 'hairbody'],
+  shoes: ['sneakers', 'boots', 'slipper', 'loafer', 'shoes_etc'],
+  life: ['living', 'food'],
+};
+const TYPE_LABEL = { padding: '패딩', coat: '코트', jacket: '자켓', jumper: '점퍼', fleece: '플리스', mustang: '무스탕', wind: '바람막이', vest: '베스트' };
+const TYPE_ORDER = ['padding', 'coat', 'jacket', 'jumper', 'fleece', 'mustang', 'wind', 'vest'];
+const LABEL = { ...MACRO_LABEL, ...SUB_LABEL, ...TYPE_LABEL };
+const MIN_BUCKET = 3;   // 0~2건짜리 빈 칸은 아예 그리지 않는다 (빈 칸 0 불변식)
+const BRAND_MIN = 5;    // 브랜드 칩: 현재 카테고리에 5건 이상
+const BRAND_TOP = 40;   // 브랜드 칩: 건수순 상위 40개
+const BRAND_NOTE = '브랜드 미표기 상품(폴더 등)은 필터에서 제외돼요';
 
 const GUIDE = '인기 순위 + 할인율 + 리뷰 + 여러 몰 동시 인기';
 // 정렬·필터에 따라 헤더 아래 안내 문구를 바꾼다
@@ -52,8 +73,10 @@ const SS = { sess: 'osho.sess.v1' };
 
 const state = {
   view: 'rank', // rank | saved | settings
-  major: 'all', // all | fashion | beauty | life | etc — 상단 칩에 보여 줄 중분류 묶음
-  category: 'all',
+  macro: 'all', // all | apparel | shoes | acc | beauty | life | etc — 상단 칩 1줄 (대분류)
+  sub: '',      // 소분류 키 ('' = 대분류 전체) — 2번째 줄
+  type: '',     // 아우터 세부유형 ('' = 전체) — 아우터 선택 시 2번째 줄
+  brands: [],   // 선택한 브랜드 키 (소문자·공백 정규화) — 여러 개 동시 선택
   sort: 'score',
   malls: [],
   hot: false,
@@ -69,9 +92,15 @@ const state = {
 let feed = null;
 let productIndex = new Map();
 let toastTimer = 0;
-let catCounts = {};
+let catCounts = {};                 // 하위 호환용: feed total 분류 건수
 let totalCount = 0;
-let catSheetMajor = 'all';
+let macroTotals = {};               // macro → 전체 건수 (카테고리 시트용)
+let subTotals = {};                 // 'macro/sub' → 전체 건수
+let typeTotals = {};                // 아우터 세부유형 → 전체 건수
+let brandIndex = new Map();         // 브랜드 키 → { key, name, total }
+let brandsByCount = [];             // 전체 브랜드 건수순
+let catSheetMacro = 'all';
+let brandDraft = null;              // 브랜드 시트에서 편집 중인 Set
 let hasDelta = false;              // feed 에 직전 스냅샷 비교(rd)가 있는지
 let siteTotalById = new Map();     // 몰 id → 몰 전체 건수 (급상승 비율·신규 상위권 판정)
 let press = null;                  // 롱프레스 추적
@@ -223,15 +252,146 @@ function expandFeed(data) {
   return data;
 }
 
-function countCategories() {
-  catCounts = {};
+/* ───────────── v1.5.0 카테고리 분류기 · 브랜드 인덱스 (기존 name·brand·cat 만 사용 · 0 추가 크롤링) ───────────── */
+// 각 상품에 _macro(대분류) · _sub(소분류) · _type(아우터 세부유형) · _bkey(브랜드 키) 를 붙인다.
+// 우선순위 규칙으로 상품 하나에 소분류 1개만 붙인다(중복 집계 0). 3건 미만 칸은 화면에서 자동으로 숨긴다.
+const CLS = {
+  outerMustang: /무스탕|mustang|시어링|shearling|무톤/i,
+  outerWind: /바람막이|윈드브레이커|windbreaker|아노락|anorak|방풍|방수\s*(?:자켓|재킷|점퍼)/i,
+  outerFleece: /플리스|후리스|fleece|보아|테디|teddy/i,
+  outerVest: /베스트|조끼|(?:^|[^a-z])vests?(?:[^a-z]|$)/i,
+  outerCoat: /코트|(?:^|[^a-z])coats?(?:[^a-z]|$)|트렌치|trench|발마칸|balmacaan|케이프|cape/i,
+  outerJumper: /점퍼|(?:^|[^a-z])jumpers?(?:[^a-z]|$)|블루종|블루존|blouson|bomber|야상/i,
+  outerJacket: /자켓|재킷|(?:^|[^a-z])jackets?(?:[^a-z]|$)|블레이저|blazer/i,
+  outerPadding: /패딩|푸퍼|(?:^|[^a-z])puffer(?:[^a-z]|$)|다운|구스|웰론|퀼팅|퀼티드|(?:^|[^a-z])(?:quilted|padded|padding)(?:[^a-z]|$)|패디드/i,
+  beautFragrance: /향수|퍼퓸|(?:^|[^a-z])(?:edp|edt|parfum)(?:[^a-z]|$)|오\s*드\s*퍼퓸|니치향/i,
+  beautFragranceBrand: /퍼퓸|parfum|소스피로|레르드사봉|이스뜨와/i,
+  beautCleansing: /클렌징|세안|필링|스크럽|클렌저|cleansing|약산성\s*폼|워시/i,
+  beautMakeup: /립\s*(?:스틱|밤|글로스|틴트|라이너|오일|플럼퍼|펜슬|세린|슬리핑|마스크|케어)|립밤|립스틱|립글로스|립틴트|립케어|(?:^|[^a-z])lip\s*(?:stick|balm|gloss|tint|oil|liner|mask|care|serum)|틴트|틴티드|쿠션|파운데이션|컨실러|섀도|쉐도우|마스카라|하이라이터|블러쉬|블러셔|치크|파우더|프라이머|아이라이너|펜슬\s*라이너|브로우|브로우카라|아이팔레트|네일|치크무스|하이라이팅|메이크업|픽서|프렙|글로스|퍼프|눈썹|라이너|(?:^|\s)립(?:\s|$)|메이커|펜슬|프로타주/i,
+  beautHairbody: /샴푸|린스|트리트먼트|컨디셔너|헤어|두피|바디|핸드\s*크림|핸드크림|풋크림|치약|칫솔|가글|제모|드라이기|드라이\s*기|고데기|괄사|마사지기|입욕제|비누|스칼프|본드\s*스무더|봉고데기|구강|큐티클|리추얼|(?:^|\s)오일(?:\s|$)/i,
+  beautSkincare: /세럼|앰플|토너|로션|스킨|에센스|마스크\s*팩|마스크팩|스킨팩|시트\s*마스크|시트팩|(?:^|[^a-z])(?:serum|toner|ampoule|essence)(?:[^a-z]|$)|크림|패드|미스트|레티놀|나이아신|히알루론|보습|각질|수딩|진정|리프팅|아이크림|캡슐|겔\s*마스크|패치/i,
+  shoeBoots: /부츠|(?:^|[^a-z])boots?(?:[^a-z]|$)|워커|방한화|패딩화|앵클|윈터\s*슈즈/i,
+  shoeSlipper: /슬리퍼|샌들|(?:^|[^a-z])sandals?(?:[^a-z]|$)|슬라이드|(?:^|\s)뮬(?:\s|$)|(?:^|[^a-z])mules?(?:[^a-z]|$)|클로그|(?:^|[^a-z])clogs?(?:[^a-z]|$)|쪼리|실내화/i,
+  shoeLoafer: /로퍼|(?:^|[^a-z])loafers?(?:[^a-z]|$)|구두|메리\s*제인|메리제인|mary\s*jane|플랫|(?:^|[^a-z])flats?(?:[^a-z]|$)|펌프스|pumps?|(?:^|[^a-z])heels?(?:[^a-z]|$)|더비|옥스포드|모카신/i,
+  shoeSneakers: /스니커즈|(?:^|[^a-z])sneakers?(?:[^a-z]|$)|운동화|러닝화|러닝|트레이너|trainers?|워킹화|농구화|축구화|조던|에어\s*맥스|에어\s*포스|코르테즈|덩크|와플\s*레이서|보메로|P-?6000|V5\s*RNR|마인드\s*001|리액트|이니시에이터|플렉스|문\s*슈|XT-|GTX|스케이트|어그|(?:^|[^a-z])ugg(?:[^a-z]|$)|슬립\s*온|러너|에어리/i,
+  shoeSneakerBrand: /^(나이키|뉴발란스|살로몬|반스|아식스|푸마|휠라|스케쳐스|미즈노|어그|닥터마틴|아디다스|컨버스)$/i,
+  shoeSneakerName: /나이키|아디다스|푸마|휠라|아식스|컨버스|반스|뉴발란스|살로몬|스케쳐스|미즈노|언더아머|리복|조던/,
+  shoeSlipperBrand: /^크록스$/i,
+  shoeSlipperName: /크록스/,
+  shoeBootBrand: /^베어파우$/i,
+  shoeBootName: /베어파우/,
+};
+// cat === 'other' 에서 제목 키워드로 구출하는 규칙 — 먼저 맞는 하나가 이긴다.
+// 티켓·발찌·플로피햇·주방·가구·가전 같은 0~2건 잡화는 칸을 만들지 않고 '기타'에 남긴다.
+const CLS_OTHER = [
+  ['acc', 'bag', /가방(?!요리사)|백팩|숄더백|토트백|크로스백|에타백|사첼|버킷백|호보|(?:^|[^a-z])(?:bag|bags|backpack|tote|satchel|pouch|clutch|wallet|baguette)(?:[^a-z]|$)|지갑|백(?=_|$)|숄더\s*백|토트\s*백|크로스\s*백|호보\s*백|미니\s*백|shoulder/i],
+  ['acc', 'hat', /비니|볼캡|ball\s*cap|바라클라바|balaclava|beanie|모자(?!\s*관리)|귀달이|이어플랩|버킷햇|(?:^|[^a-z])(?:cap|hat)(?:[^a-z]|$)|(?:대드|신솔로|리믹스)\s*햇/i],
+  ['apparel', 'skirt', /스커트|치마|skirt/i],
+  ['apparel', 'onepiece', /원피스|드레스|(?:^|[^a-z])(?:dress|dresses)(?:[^a-z]|$)/i],
+  ['apparel', 'homewear', /잠옷|파자마|홈웨어|슬립\s*웨어|수면잠옷|pajamas?|sleepwear/i],
+  ['apparel', 'underwear', /언더웨어|이너웨어|속옷|팬티|드로즈|트렁크|브라탑|브래지어|브라렛|노와이어|캡내장|브라\s*(?:세트|&)|브라팬티|팬티라이너/i],
+  ['apparel', 'pants', /데님\s*팬츠|팬츠|청바지|밴딩\s*진|(?:^|\s)진(?=\s|$)|레깅스|타이즈/i],
+  ['apparel', 'knit', /뷔스티에\s*니트|니트\s*세트/i],
+  ['apparel', 'top', /블라우스|베이스레이어|셔츠|티셔츠|맨투맨/i],
+  ['acc', 'accessory', /머플러|목도리|스카프|장갑|양말|삭스|넥워머|넥커버|벨트|목걸이|귀걸이|반지|팔찌|브레이슬릿|이어링|earrings?|necklace|bracelet|펜던트|시계|선글라스|안경|키링|muffler|scarf|gloves|socks|belt/i],
+];
+
+const brandKeyOf = (brand) => String(brand || '').trim().replace(/\s+/g, ' ').toLowerCase();
+const brandDisplay = (brand) => String(brand || '').trim().replace(/\s+/g, ' ');
+
+function outerTypeOf(p) {
+  if (p.category === 'padding') return 'padding';
+  const n = p.name || '';
+  if (CLS.outerMustang.test(n)) return 'mustang';
+  if (CLS.outerWind.test(n)) return 'wind';
+  if (CLS.outerFleece.test(n)) return 'fleece';
+  if (CLS.outerVest.test(n)) return 'vest';
+  if (CLS.outerCoat.test(n)) return 'coat';
+  if (CLS.outerJumper.test(n)) return 'jumper';
+  if (CLS.outerJacket.test(n)) return 'jacket';
+  if (CLS.outerPadding.test(n)) return 'padding';
+  return '';
+}
+
+function classifyProduct(p) {
+  const cat = p.category || 'other';
+  const n = p.name || '';
+  const b = p.brand || '';
+  p._bkey = brandKeyOf(b);
+  p._type = '';
+  if (cat === 'outer' || cat === 'padding') { p._macro = 'apparel'; p._sub = 'outer'; p._type = outerTypeOf(p); return; }
+  if (cat === 'knit') { p._macro = 'apparel'; p._sub = 'knit'; return; }
+  if (cat === 'longsleeve') { p._macro = 'apparel'; p._sub = 'top'; return; }
+  if (cat === 'pants') { p._macro = 'apparel'; p._sub = 'pants'; return; }
+  if (cat === 'shoes') {
+    let sub = '';
+    if (CLS.shoeBoots.test(n)) sub = 'boots';
+    else if (CLS.shoeSlipper.test(n)) sub = 'slipper';
+    else if (CLS.shoeLoafer.test(n)) sub = 'loafer';
+    else if (CLS.shoeSneakers.test(n)) sub = 'sneakers';
+    if (!sub) {
+      if (CLS.shoeSlipperBrand.test(b) || CLS.shoeSlipperName.test(n)) sub = 'slipper';
+      else if (CLS.shoeBootBrand.test(b) || CLS.shoeBootName.test(n)) sub = 'boots';
+      else if (CLS.shoeSneakerBrand.test(b) || CLS.shoeSneakerName.test(n)) sub = 'sneakers';
+    }
+    p._macro = 'shoes'; p._sub = sub || 'shoes_etc'; return;
+  }
+  if (cat === 'beauty') {
+    let sub = '';
+    if (CLS.beautFragrance.test(n) || CLS.beautFragranceBrand.test(b)) sub = 'fragrance';
+    else if (CLS.beautCleansing.test(n)) sub = 'cleansing';
+    else if (CLS.beautMakeup.test(n)) sub = 'makeup';
+    else if (CLS.beautHairbody.test(n)) sub = 'hairbody';
+    else if (CLS.beautSkincare.test(n)) sub = 'skincare';
+    p._macro = 'beauty'; p._sub = sub || 'beauty_etc'; return;
+  }
+  if (cat === 'living' || cat === 'food') { p._macro = 'life'; p._sub = cat; return; }
+  // cat === 'other' — 제목 키워드로 구출, 어디에도 안 맞으면 기타
+  for (const [macro, sub, re] of CLS_OTHER) {
+    if (re.test(n)) { p._macro = macro; p._sub = sub; return; }
+  }
+  p._macro = 'etc'; p._sub = '';
+}
+
+function classifyProducts() {
+  macroTotals = {}; subTotals = {}; typeTotals = {}; catCounts = {};
   for (const p of feed.products) {
+    classifyProduct(p);
     const c = p.category || 'other';
     catCounts[c] = (catCounts[c] || 0) + 1;
+    macroTotals[p._macro] = (macroTotals[p._macro] || 0) + 1;
+    if (p._sub) {
+      const k = `${p._macro}/${p._sub}`;
+      subTotals[k] = (subTotals[k] || 0) + 1;
+    }
+    if (p._type) typeTotals[p._type] = (typeTotals[p._type] || 0) + 1;
   }
   totalCount = feed.products.length;
-  // 사라진 카테고리가 선택돼 있으면 전체로 되돌린다
-  if (state.category !== 'all' && !catCounts[state.category]) { state.category = 'all'; state.major = 'all'; }
+  buildBrandIndex();
+  // 피드가 갱신돼 선택한 분류·브랜드가 사라졌으면 전체로 되돌린다
+  if (state.macro !== 'all' && !macroTotals[state.macro]) { state.macro = 'all'; state.sub = ''; state.type = ''; }
+  if (state.sub && !subTotals[`${state.macro}/${state.sub}`]) { state.sub = ''; state.type = ''; }
+  if (state.type && !typeTotals[state.type]) state.type = '';
+  state.brands = state.brands.filter((k) => brandIndex.has(k));
+}
+
+function buildBrandIndex() {
+  brandIndex = new Map();
+  const rawCounts = new Map(); // key → Map(원본 표기 → 건수)
+  for (const p of feed.products) {
+    const k = p._bkey;
+    if (!k) continue;
+    const raw = brandDisplay(p.brand);
+    let m = rawCounts.get(k);
+    if (!m) { m = new Map(); rawCounts.set(k, m); }
+    m.set(raw, (m.get(raw) || 0) + 1);
+  }
+  for (const [k, m] of rawCounts) {
+    let name = k, best = 0, total = 0;
+    for (const [raw, n] of m) { total += n; if (n > best) { best = n; name = raw; } }
+    brandIndex.set(k, { key: k, name, total });
+  }
+  brandsByCount = [...brandIndex.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'ko'));
 }
 
 /* ───────────── 몰별 가격 비교 (N곳 인기 교차 상품 → 오퍼 묶기) ───────────── */
@@ -413,7 +573,7 @@ async function loadFeed(silent = false) {
   productIndex = new Map(feed.products.map((p) => [p.id, p]));
   siteTotalById = new Map((feed.sites || []).map((s) => [s.id, Number(s.count) || 0]));
   hasDelta = feed.products.some((p) => typeof p.rankDelta === 'number');
-  countCategories();
+  classifyProducts();
   buildCrossOffers();
   // 저장함·최근 본 상품·빠른 비교 트레이 중 사라진 상품 정리
   state.saved = state.saved.filter((id) => productIndex.has(id));
@@ -426,35 +586,85 @@ async function loadFeed(silent = false) {
   if (!silent) render();
 }
 
-/* ───────────── 카테고리 (2단) ───────────── */
+/* ───────────── 카테고리 (대분류 → 소분류 → 아우터 세부유형) ───────────── */
 
-function majorCats(majorId) {
-  const m = MAJORS.find((x) => x.id === majorId) || MAJORS[0];
-  return m.cats.filter((c) => (catCounts[c] || 0) > 0);
+function hasSubs(macro) { return !!(SUB_ORDER[macro] && SUB_ORDER[macro].length); }
+function visibleSubKeys(macro, counts) {
+  const order = SUB_ORDER[macro] || [];
+  return order.filter((s) => (counts[s] || 0) >= MIN_BUCKET || (state.macro === macro && state.sub === s));
 }
-function majorLabel(id) {
-  return (MAJORS.find((m) => m.id === id) || MAJORS[0]).label;
+function visibleTypeKeys(counts) {
+  return TYPE_ORDER.filter((t) => (counts[t] || 0) >= MIN_BUCKET || (state.macro === 'apparel' && state.sub === 'outer' && state.type === t));
 }
-function majorCount(id) {
-  return id === 'all' ? totalCount : majorCats(id).reduce((s, c) => s + (catCounts[c] || 0), 0);
+
+function matchCategory(p) {
+  if (state.macro === 'all') return true;
+  if (p._macro !== state.macro) return false;
+  if (state.sub && p._sub !== state.sub) return false;
+  if (state.macro === 'apparel' && state.sub === 'outer' && state.type && p._type !== state.type) return false;
+  return true;
+}
+
+function applyCommonFilters(list) {
+  let out = list;
+  if (state.malls.length) { const set = new Set(state.malls); out = out.filter((p) => set.has(p.site)); }
+  if (state.hot) out = out.filter((p) => p.hot);
+  if (state.cross) out = out.filter((p) => (p.crossCount || 1) >= 2);
+  return out;
+}
+
+// 현재 카테고리(대분류+소분류+유형)에 맞는 상품 — 쇼핑몰·화제·N곳 필터 포함, 브랜드 필터 제외 (브랜드 칩·검색 시트용)
+function categoryScope() {
+  if (!feed) return [];
+  return applyCommonFilters(feed.products.filter(matchCategory));
+}
+// 현재 대분류만 맞는 상품 — 2번째 줄 소분류 칩의 실시간 건수용 (브랜드·소분류 필터 제외)
+function macroScope() {
+  if (!feed) return [];
+  if (state.macro === 'all') return applyCommonFilters(feed.products);
+  return applyCommonFilters(feed.products.filter((p) => p._macro === state.macro));
+}
+function subCountsLive() {
+  const counts = {};
+  for (const p of macroScope()) counts[p._sub] = (counts[p._sub] || 0) + 1;
+  return counts;
+}
+function typeCountsLive() {
+  const counts = {};
+  for (const p of macroScope()) if (p._sub === 'outer' && p._type) counts[p._type] = (counts[p._type] || 0) + 1;
+  return counts;
+}
+function brandCountsLive() {
+  const counts = new Map();
+  for (const p of categoryScope()) if (p._bkey) counts.set(p._bkey, (counts.get(p._bkey) || 0) + 1);
+  return counts;
+}
+function activeLabel() {
+  if (state.macro === 'all') return '';
+  if (state.macro === 'apparel' && state.sub === 'outer' && state.type) return TYPE_LABEL[state.type] || '';
+  if (state.sub) return SUB_LABEL[state.sub] || '';
+  return MACRO_LABEL[state.macro] || '';
+}
+function activeCategoryKey() {
+  // 딥링크·세션용 대표 키 (예: padding · outer · knit · bag / 의류 전체는 apparel)
+  if (state.macro === 'all') return 'all';
+  if (state.macro === 'apparel' && state.sub === 'outer' && state.type) return state.type;
+  if (state.sub) return state.sub;
+  return state.macro;
+}
+function hasActiveFilters() {
+  return state.macro !== 'all' || !!state.sub || !!state.type || state.brands.length > 0 || state.malls.length > 0 || state.hot || state.cross;
 }
 
 /* ───────────── 필터 · 목록 ───────────── */
 
-function activeCategory() {
-  return state.category;
-}
 function currentList() {
   if (!feed) return [];
-  let list = feed.products;
-  const cat = activeCategory();
-  if (cat !== 'all') list = list.filter((p) => p.category === cat);
-  if (state.malls.length) {
-    const set = new Set(state.malls);
-    list = list.filter((p) => set.has(p.site));
+  let list = categoryScope();
+  if (state.brands.length) {
+    const set = new Set(state.brands);
+    list = list.filter((p) => p._bkey && set.has(p._bkey));
   }
-  if (state.hot) list = list.filter((p) => p.hot);
-  if (state.cross) list = list.filter((p) => (p.crossCount || 1) >= 2);
   return sortList(list, state.sort);
 }
 
@@ -521,9 +731,9 @@ function promoteThumbImg(img) {
 
 /* ───────────── 히어로 캐러셀 (3장 · 수동 스와이프) ───────────── */
 
-function heroSlideMeta(s, cat) {
+function heroSlideMeta(s, lab) {
   const p = s.p;
-  const label = cat === 'all' ? '전체' : (CAT_LABEL[cat] || '전체');
+  const label = lab || '전체';
   if (s.kind === 'top') {
     const kicker = state.sort === 'rising' ? (hasDelta ? '직전 수집 대비 가장 많이 오른 상품' : '여러 몰 동시 인기 · 상위권 상품')
       : state.sort === 'discount' ? '오늘 최고 할인 특가'
@@ -531,7 +741,7 @@ function heroSlideMeta(s, cat) {
       : state.cross ? '여러 곳에서 동시에 인기'
       : state.hot ? '오늘 가장 화제인 상품'
       : '오늘 가장 잘나가는 상품';
-    return { badge: heroBadgeText(cat), kicker };
+    return { badge: heroBadgeText(lab), kicker };
   }
   if (s.kind === 'deal') {
     const diff = (p.originalPrice > p.price) ? p.originalPrice - p.price : 0;
@@ -545,13 +755,13 @@ function heroSlideMeta(s, cat) {
 }
 
 // 1위 배지·칩 문구를 지금 정렬/필터와 맞춘다
-function heroBadgeText(cat) {
+function heroBadgeText(lab) {
   if (state.cross) return '교차 1위';
   if (state.hot) return '지금 화제 1위';
   if (state.sort === 'discount') return '할인 1위';
   if (state.sort === 'popular') return '인기 1위';
-  const label = cat === 'all' ? '전체' : (CAT_LABEL[cat] || '전체');
-  if (state.sort === 'rising') return cat === 'all' ? '급상승 1위' : `${label} 급상승 1위`;
+  const label = lab || '전체';
+  if (state.sort === 'rising') return lab ? `${label} 급상승 1위` : '급상승 1위';
   return `${label} 1위`;
 }
 
@@ -593,7 +803,7 @@ function heroFootHtml(s, meta) {
 
 function heroSlideHtml(s, i, total) {
   const p = s.p;
-  const meta = heroSlideMeta(s, activeCategory());
+  const meta = heroSlideMeta(s, activeLabel());
   return `<article class="hero-slide" data-kind="${s.kind}" role="group" aria-roledescription="slide" aria-label="${i + 1} / ${total}">
       <div class="hero-top">
         <span class="hero-badge">${esc(meta.badge)}</span>
@@ -753,17 +963,22 @@ function cardEl(p, n, eager = false) {
 }
 
 function feedTitle() {
-  const cat = activeCategory();
-  const label = cat === 'all' ? '' : (CAT_LABEL[cat] || '');
+  const label = activeLabel();
+  const isAll = state.macro === 'all';
   let t;
   if (state.malls.length === 1) {
     const s = feed.sites.find((x) => x.id === state.malls[0]);
-    t = `<em>${esc(s?.name || '')}</em> ${cat === 'all' ? '랭킹' : esc(label) + ' 랭킹'}`;
+    t = `<em>${esc(s?.name || '')}</em> ${isAll ? '랭킹' : esc(label) + ' 랭킹'}`;
   } else if (state.malls.length > 1) {
-    t = `${cat === 'all' ? '<em>전체</em> 통합 랭킹' : `<em>${esc(label)}</em> 랭킹`} <span style="color:var(--mute);font-weight:600">· ${state.malls.length}곳</span>`;
+    t = `${isAll ? '<em>전체</em> 통합 랭킹' : `<em>${esc(label)}</em> 랭킹`} <span style="color:var(--mute);font-weight:600">· ${state.malls.length}곳</span>`;
   } else {
-    t = cat === 'all' ? '<em>전체</em> 통합 랭킹' : `<em>${esc(label)}</em> 랭킹`;
+    t = isAll ? '<em>전체</em> 통합 랭킹' : `<em>${esc(label)}</em> 랭킹`;
   }
+  if (state.sub && state.sub !== 'outer') {
+    // 소분류가 대분류와 함께 둘 다 보이게 (예: 의류 › 아우터)
+    if (isAll) t = `<em>${esc(label)}</em> 랭킹`;
+  }
+  if (state.brands.length) t += ` <span style="color:var(--accent);font-weight:700">· 브랜드 ${state.brands.length}</span>`;
   if (state.hot) t += ' <span style="color:var(--hot)">· ⚡ 지금 화제</span>';
   if (state.cross) t += ' <span style="color:var(--hot)">· N곳 인기</span>';
   return t;
@@ -773,7 +988,7 @@ function emptyHtml() {
   return `<div class="empty">
     <span class="empty-ico" aria-hidden="true">🛍️</span>
     <strong>조건에 맞는 상품이 없어요</strong>
-    다른 품목이나 쇼핑몰을 골라 보세요.
+    다른 카테고리·브랜드나 쇼핑몰을 골라 보세요.
     <div style="margin-top:14px"><button class="btn-ghost" type="button" data-reset-filters style="flex:none;padding:0 18px;height:42px">필터 초기화</button></div>
   </div>`;
 }
@@ -969,14 +1184,17 @@ function syncAllSegs() {
 }
 
 function syncChips() {
-  $('#allChip').classList.toggle('is-on', state.category === 'all' && state.view === 'rank');
-  $('#allChip').setAttribute('aria-pressed', String(state.category === 'all'));
-  $$('#catChips .chip').forEach((c) => {
-    const on = state.view === 'rank' && c.dataset.cat === state.category;
+  const rank = state.view === 'rank';
+  const allOn = state.macro === 'all' && rank;
+  $('#allChip').classList.toggle('is-on', allOn);
+  $('#allChip').setAttribute('aria-pressed', String(allOn));
+  $$('#macroChips .chip').forEach((c) => {
+    const on = rank && c.dataset.macro === state.macro;
     c.classList.toggle('is-on', on);
     c.setAttribute('aria-pressed', String(on));
   });
   $('#mallSheetBtn').classList.toggle('has-filter', state.malls.length > 0);
+  $('#brandMorePill').classList.toggle('has-filter', state.brands.length > 0);
   $('#hotChip').classList.toggle('is-on', state.hot);
   $('#hotChip').setAttribute('aria-pressed', String(state.hot));
   $('#crossChip').classList.toggle('is-on', state.cross);
@@ -988,54 +1206,218 @@ function syncChips() {
   });
 }
 
-// 상단 가로 칩 = '전체' + 선택된 대분류의 중분류 빠른 바로가기
+/* ───────────── v1.5.0 상단 칩: 대분류 → 소분류(2번째 줄) → 브랜드(3번째 줄) ───────────── */
+
+const ICO_BACK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>`;
+
+function renderMacroChips() {
+  $('#macroChips').innerHTML = MACROS.filter((m) => m.id !== 'all').map((m) => `<button class="chip" type="button" data-macro="${m.id}" aria-pressed="false" title="${esc(m.label)}">${esc(m.label)}</button>`).join('');
+}
+
+// 2번째 줄 — 대분류를 고르면 소분류 칩(실시간 건수 · 3건 이상만). 아우터를 고르면 아우터 세부유형 칩으로 바뀐다.
+function renderSubChips() {
+  const wrap = $('#subChipsWrap');
+  const el = $('#subChips');
+  if (state.view !== 'rank' || state.macro === 'all' || !hasSubs(state.macro)) {
+    wrap.hidden = true; el.innerHTML = ''; return;
+  }
+  wrap.hidden = false;
+  if (state.macro === 'apparel' && state.sub === 'outer') {
+    const counts = typeCountsLive();
+    const total = subCountsLive().outer || 0;
+    const keys = visibleTypeKeys(counts);
+    el.innerHTML = `<button class="subchip subchip-back" type="button" data-sub-back aria-label="의류 소분류로 돌아가기" title="의류 소분류로 돌아가기">${ICO_BACK}</button>`
+      + `<button class="subchip ${state.type === '' ? 'is-on' : ''}" type="button" data-sub="outer" data-type="" aria-pressed="${state.type === ''}">아우터 전체 <span class="cnt">${total.toLocaleString()}</span></button>`
+      + keys.map((t) => `<button class="subchip ${state.type === t ? 'is-on' : ''}" type="button" data-sub="outer" data-type="${t}" aria-pressed="${state.type === t}">${esc(TYPE_LABEL[t])} <span class="cnt">${(counts[t] || 0).toLocaleString()}</span></button>`).join('');
+    return;
+  }
+  const counts = subCountsLive();
+  const keys = visibleSubKeys(state.macro, counts);
+  el.innerHTML = keys.map((k) => `<button class="subchip ${state.sub === k ? 'is-on' : ''}" type="button" data-sub="${k}" aria-pressed="${state.sub === k}">${esc(SUB_LABEL[k] || k)} <span class="cnt">${(counts[k] || 0).toLocaleString()}</span></button>`).join('');
+}
+
+function activeFilterSummary() {
+  const parts = [];
+  const lab = activeLabel();
+  if (lab) parts.push(lab);
+  if (state.malls.length === 1) {
+    const s = feed.sites.find((x) => x.id === state.malls[0]);
+    parts.push(s?.name || '쇼핑몰 1곳');
+  } else if (state.malls.length > 1) parts.push(`쇼핑몰 ${state.malls.length}곳`);
+  if (state.hot) parts.push('지금 화제');
+  if (state.cross) parts.push('N곳 인기');
+  return parts.join(' · ') || '필터 적용 중';
+}
+
+// 3번째 줄 — 브랜드 필터 (현재 카테고리 기준 5건 이상 · 건수순 상위 40개 · 선택한 브랜드는 항상 보인다)
+function renderBrandBar() {
+  const bar = $('#brandBar');
+  const note = $('#filterNote');
+  if (state.view !== 'rank' || !feed) { bar.hidden = true; note.hidden = true; return; }
+  bar.hidden = false;
+  const counts = brandCountsLive();
+  const ranked = [...counts.entries()]
+    .filter(([, n]) => n >= BRAND_MIN)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, BRAND_TOP)
+    .map(([k]) => k);
+  const active = state.brands.filter((k) => brandIndex.has(k));
+  const keys = [...active.filter((k) => !ranked.includes(k)), ...ranked];
+  $('#brandChips').innerHTML = keys.map((k) => {
+    const b = brandIndex.get(k);
+    if (!b) return '';
+    const on = state.brands.includes(k);
+    const n = counts.get(k) || 0;
+    return `<button class="brand-chip ${on ? 'is-on' : ''}" type="button" data-brand-key="${esc(k)}" aria-pressed="${on}" title="${esc(b.name)} · ${n.toLocaleString()}개">${esc(b.name)}</button>`;
+  }).join('');
+  if (hasActiveFilters()) {
+    note.hidden = false;
+    $('#filterNoteText').textContent = state.brands.length ? BRAND_NOTE : activeFilterSummary();
+  } else {
+    note.hidden = true;
+  }
+}
+
 function renderChips() {
-  const cats = majorCats(state.major);
-  $('#catChips').innerHTML = cats.map((c) => `<button class="chip" type="button" data-cat="${esc(c)}" aria-pressed="false" title="${esc(CAT_LABEL[c] || c)} ${Number(catCounts[c] || 0).toLocaleString()}개">${esc(CAT_LABEL[c] || c)}</button>`).join('');
+  renderMacroChips();
+  renderSubChips();
+  renderBrandBar();
   syncChips();
 }
 
-/* ───────────── 2단 카테고리 시트 ───────────── */
+/* ───────────── v1.5.0 브랜드 검색 시트 (전체 브랜드 · 검색 · 복수선택) ───────────── */
+
+function openBrandSheet() {
+  if (!feed) return;
+  brandDraft = new Set(state.brands);
+  $('#brandSearch').value = '';
+  renderBrandSheet();
+  $('#brandSheet').hidden = false;
+  document.body.classList.add('sheet-open');
+  $('#brandSheetClose').focus();
+}
+function closeBrandSheet() {
+  if ($('#brandSheet').hidden) return;
+  $('#brandSheet').hidden = true;
+  brandDraft = null;
+  document.body.classList.remove('sheet-open');
+}
+function brandSheetListHtml() {
+  const rawQ = String($('#brandSearch').value || '').trim();
+  const q = rawQ.toLowerCase().replace(/\s+/g, '');
+  const counts = brandCountsLive();
+  const list = [...brandsByCount].sort((a, b) => {
+    const ca = counts.get(a.key) || 0, cb = counts.get(b.key) || 0;
+    if (ca !== cb) return cb - ca;
+    return b.total - a.total || a.name.localeCompare(b.name, 'ko');
+  });
+  const filtered = q ? list.filter((b) => (b.name.toLowerCase().replace(/\s+/g, '').includes(q) || b.key.replace(/\s+/g, '').includes(q))) : list;
+  if (!filtered.length) return `<div class="brand-empty">'${esc(rawQ)}' 브랜드를 찾지 못했어요</div>`;
+  return filtered.map((b) => {
+    const on = !!(brandDraft && brandDraft.has(b.key));
+    const n = counts.get(b.key) || 0;
+    const off = n === 0;
+    return `<button class="brand-row ${on ? 'is-on' : ''} ${off ? 'is-off' : ''}" type="button" data-brand-key="${esc(b.key)}" aria-pressed="${on}" ${off ? 'aria-disabled="true" tabindex="-1"' : ''}>
+      <span class="brand-check">${ICO_CHECK}</span>
+      <span class="brand-row-name">${esc(b.name)}</span>
+      <span class="brand-row-count">${off ? '이 카테고리 0개' : `${n.toLocaleString()}개`}</span>
+    </button>`;
+  }).join('');
+}
+function renderBrandSheet() {
+  if (!feed) return;
+  const counts = brandCountsLive();
+  $('#brandSheetDesc').textContent = `전체 ${brandsByCount.length}개 브랜드 · 지금 카테고리 ${counts.size}개 · 여러 개를 함께 고를 수 있어요.`;
+  $('#brandList').innerHTML = brandSheetListHtml();
+  const n = brandDraft ? brandDraft.size : state.brands.length;
+  $('#brandApplyBtn').textContent = n ? `적용 (${n})` : '적용';
+  $('#brandResetBtn').disabled = n === 0;
+}
+
+function toggleBrandKey(key) {
+  if (!brandIndex.has(key)) return;
+  const i = state.brands.indexOf(key);
+  if (i >= 0) state.brands.splice(i, 1); else state.brands.push(key);
+  state.limit = PAGE;
+  saveSession();
+  render();
+}
+
+/* ───────────── 2단 카테고리 시트 (왼쪽: 대분류 / 오른쪽: 소분류 + 건수) ───────────── */
+
+function majorTotalCount(id) {
+  return id === 'all' ? totalCount : (macroTotals[id] || 0);
+}
 
 function catMajorBtnHtml(m) {
-  const on = m.id === catSheetMajor;
-  const count = majorCount(m.id);
+  const on = m.id === catSheetMacro;
+  const count = majorTotalCount(m.id);
   return `<button class="cat-major-btn ${on ? 'is-on' : ''}" type="button" data-major="${m.id}" role="tab" aria-selected="${on}">
       <span class="cat-major-label">${esc(m.label)}</span>
       <span class="cat-major-count">${Number(count).toLocaleString()}</span>
     </button>`;
 }
 
-function catMinorBtnHtml(c) {
-  const on = state.category === c;
-  return `<button class="cat-minor-btn ${on ? 'is-on' : ''}" type="button" data-cat="${esc(c)}" aria-pressed="${on}">
-      <span class="cat-minor-label">${esc(CAT_LABEL[c] || c)}</span>
-      <span class="cat-minor-count">${Number(catCounts[c] || 0).toLocaleString()}개</span>
+function sheetRowHtml({ macro, sub = '', type = '', label, count }) {
+  const active = state.macro === macro && state.sub === sub && state.type === type;
+  return `<button class="cat-minor-btn ${active ? 'is-on' : ''}" type="button" data-sheet-macro="${macro}" data-sheet-sub="${sub}" data-sheet-type="${type}" aria-pressed="${active}">
+      <span class="cat-minor-label">${esc(label)}</span>
+      <span class="cat-minor-count">${Number(count || 0).toLocaleString()}개</span>
       <span class="cat-minor-check">${ICO_CHECK}</span>
     </button>`;
 }
 
+function sheetRowsFor(macro) {
+  const out = [];
+  if (macro === 'all') {
+    for (const m of MACROS) {
+      if (m.id === 'all') continue;
+      if (m.id === 'etc') {
+        out.push(`<div class="cat-group-cap">${esc(m.label)}</div>` + sheetRowHtml({ macro: 'etc', label: '기타 전체', count: macroTotals.etc || 0 }));
+        continue;
+      }
+      const order = (SUB_ORDER[m.id] || []).filter((s) => (subTotals[`${m.id}/${s}`] || 0) >= MIN_BUCKET);
+      out.push(`<div class="cat-group-cap">${esc(m.label)}</div>` + order.map((s) => sheetRowHtml({ macro: m.id, sub: s, label: SUB_LABEL[s], count: subTotals[`${m.id}/${s}`] || 0 })).join(''));
+    }
+    return out.join('');
+  }
+  out.push(sheetRowHtml({ macro, label: `${MACRO_LABEL[macro]} 전체`, count: macroTotals[macro] || 0 }));
+  if (macro === 'etc') {
+    out.push('<p class="cat-sheet-note">광고·티켓·식품처럼 어느 분류에도 안 맞은 상품만 모았어요.</p>');
+    return out.join('');
+  }
+  if (macro === 'apparel') {
+    out.push('<div class="cat-group-cap">아우터</div>');
+    out.push(sheetRowHtml({ macro, sub: 'outer', label: '아우터 전체', count: subTotals['apparel/outer'] || 0 }));
+    for (const t of TYPE_ORDER) {
+      const n = typeTotals[t] || 0;
+      if (n < MIN_BUCKET) continue;
+      out.push(sheetRowHtml({ macro, sub: 'outer', type: t, label: TYPE_LABEL[t], count: n }));
+    }
+    out.push('<div class="cat-group-cap">그 밖의 의류</div>');
+    for (const s of SUB_ORDER.apparel) {
+      if (s === 'outer') continue;
+      const n = subTotals[`apparel/${s}`] || 0;
+      if (n < MIN_BUCKET) continue;
+      out.push(sheetRowHtml({ macro, sub: s, label: SUB_LABEL[s], count: n }));
+    }
+    return out.join('');
+  }
+  const order = (SUB_ORDER[macro] || []).filter((s) => (subTotals[`${macro}/${s}`] || 0) >= MIN_BUCKET);
+  out.push(order.map((s) => sheetRowHtml({ macro, sub: s, label: SUB_LABEL[s], count: subTotals[`${macro}/${s}`] || 0 })).join(''));
+  return out.join('');
+}
+
 function renderCatSheet() {
   if (!feed) return;
-  $('#catMajor').innerHTML = MAJORS.map(catMajorBtnHtml).join('');
-  let minor;
-  if (catSheetMajor === 'all') {
-    // 전체 — 대분류별 묶음으로 모든 중분류를 펼쳐 보여 준다
-    minor = MAJORS.filter((m) => m.id !== 'all').map((m) => {
-      const cats = majorCats(m.id);
-      if (!cats.length) return '';
-      return `<div class="cat-group-cap">${esc(m.label)}</div>${cats.map(catMinorBtnHtml).join('')}`;
-    }).join('');
-  } else {
-    minor = majorCats(catSheetMajor).map(catMinorBtnHtml).join('');
-  }
-  $('#catMinor').innerHTML = minor;
-  $('#catResetBtn').hidden = state.category === 'all';
+  $('#catMajor').innerHTML = MACROS.map(catMajorBtnHtml).join('');
+  $('#catMinor').innerHTML = sheetRowsFor(catSheetMacro);
+  $('#catResetBtn').hidden = !hasActiveFilters();
 }
 
 function openCatSheet() {
   if (!feed) return;
-  catSheetMajor = state.category === 'all' ? 'all' : (MAJOR_OF[state.category] || 'all');
+  catSheetMacro = state.macro === 'all' ? 'all' : state.macro;
   renderCatSheet();
   $('#catSheet').hidden = false;
   document.body.classList.add('sheet-open');
@@ -1049,10 +1431,13 @@ function closeCatSheet() {
   syncViewChrome();
 }
 
-// 카테고리 선택 → 랭킹 탭으로 이동해 그 중분류만 보여 준다
-function applyCategory(cat) {
-  state.category = cat || 'all';
-  state.major = state.category === 'all' ? 'all' : (MAJOR_OF[state.category] || 'all');
+// 카테고리 선택 → 랭킹 탭으로 이동해 그 분류만 보여 준다 (소분류·아우터 세부유형 포함)
+function applySelection(macro, sub = '', type = '', { scroll = true } = {}) {
+  if (!MACRO_LABEL[macro]) macro = 'all';
+  if (macro === 'all' || !(SUB_ORDER[macro] || []).includes(sub)) sub = '';
+  if (!(macro === 'apparel' && sub === 'outer' && TYPE_LABEL[type])) type = '';
+  const changed = state.macro !== macro || state.sub !== sub || state.type !== type;
+  state.macro = macro; state.sub = sub; state.type = type;
   state.limit = PAGE;
   const moved = state.view !== 'rank';
   if (moved) {
@@ -1061,10 +1446,19 @@ function applyCategory(cat) {
     state.view = 'rank';
   }
   saveSession();
-  renderChips();
   syncViewChrome();
   render();
-  window.scrollTo({ top: 0, behavior: 'auto' });
+  if (scroll && (changed || moved)) window.scrollTo({ top: 0, behavior: 'auto' });
+}
+
+function resetAllFilters() {
+  state.macro = 'all'; state.sub = ''; state.type = ''; state.brands = [];
+  state.malls = []; state.hot = false; state.cross = false;
+  lsSet(LS.malls, state.malls);
+  state.limit = PAGE;
+  saveSession();
+  syncViewChrome();
+  render();
 }
 
 /* ───────────── 뷰 전환 ───────────── */
@@ -1082,24 +1476,28 @@ function syncViewChrome() {
   const idx = TAB_INDEX[activeTab] ?? 0;
   $('#dockPill').style.transform = `translateX(${idx * 100}%)`;
 
-  $('#chipsWrap').hidden = state.view !== 'rank';
-  $('#sortBar').hidden = state.view !== 'rank';
-  $('#guideLine').hidden = state.view !== 'rank';
-  $('#crossWrap').hidden = state.view !== 'rank';
+  const rank = state.view === 'rank';
+  $('#chipsWrap').hidden = !rank;
+  $('#subChipsWrap').hidden = !rank || state.macro === 'all' || !hasSubs(state.macro);
+  $('#brandBar').hidden = !rank;
+  $('#sortBar').hidden = !rank;
+  $('#guideLine').hidden = !rank;
+  $('#crossWrap').hidden = !rank;
+  if (!rank) $('#filterNote').hidden = true;
 }
 
 function setView(view) {
   const changed = state.view !== view;
   state.view = view;
-  // 다른 탭으로 옮기면 이전 탭의 필터(품목·쇼핑몰·화제·N곳)가 남아 있지 않게 초기화하고 알린다
-  if (changed && (state.category !== 'all' || state.malls.length || state.hot || state.cross)) {
-    state.category = 'all'; state.major = 'all'; state.malls = []; state.hot = false; state.cross = false;
+  // 다른 탭으로 옮기면 이전 탭의 필터(카테고리·브랜드·쇼핑몰·화제·N곳)가 남아 있지 않게 초기화하고 알린다
+  if (changed && hasActiveFilters()) {
+    state.macro = 'all'; state.sub = ''; state.type = ''; state.brands = [];
+    state.malls = []; state.hot = false; state.cross = false;
     lsSet(LS.malls, state.malls);
-    renderChips();
     toast('탭을 옮겨 필터를 초기화했어요');
   }
-  syncViewChrome();
   state.limit = PAGE;
+  syncViewChrome();
   saveSession();
   window.scrollTo({ top: 0, behavior: 'auto' });
   render();
@@ -1110,7 +1508,7 @@ function render() {
   if (state.view === 'rank') renderFeed();
   else if (state.view === 'saved') renderSaved();
   else renderSettings();
-  syncChips();
+  renderChips();
   updateGuideLine();
   updateHeaderStats();
   requestAnimationFrame(syncAllSegs);
@@ -1368,13 +1766,28 @@ function onPressUp() { cancelPress(); }
 
 /* ───────────── 제스처 탐색 — 피드를 좌우로 밀어 품목 이동 ───────────── */
 
-// 지금 칩 바에 보이는 순서: 전체 → (대분류의 중분류…)
-function swipeSeq() {
-  return ['all', ...majorCats(state.major)];
-}
+const selKey = (x) => `${x.macro || 'all'}|${x.sub || ''}|${x.type || ''}`;
 
-function catShort(id) {
-  return id === 'all' ? '전체' : (CAT_LABEL[id] || id);
+// 지금 화면의 칩 줄 순서대로 스와이프 이동 대상 목록을 만든다
+function swipeSeq() {
+  if (state.macro === 'all') return MACROS.map((m) => ({ macro: m.id, sub: '', type: '', label: m.label }));
+  if (state.macro === 'apparel' && state.sub === 'outer') {
+    const counts = typeCountsLive();
+    return [
+      { macro: 'apparel', sub: 'outer', type: '', label: '아우터 전체' },
+      ...visibleTypeKeys(counts).map((t) => ({ macro: 'apparel', sub: 'outer', type: t, label: TYPE_LABEL[t] })),
+    ];
+  }
+  const counts = subCountsLive();
+  return [
+    { macro: state.macro, sub: '', type: '', label: MACRO_LABEL[state.macro] },
+    ...visibleSubKeys(state.macro, counts).map((k) => ({ macro: state.macro, sub: k, type: '', label: SUB_LABEL[k] || k })),
+  ];
+}
+function swipeIndex(seq) {
+  const cur = `${state.macro}|${state.sub}|${state.type}`;
+  const i = seq.findIndex((x) => selKey(x) === cur);
+  return i < 0 ? 0 : i;
 }
 
 function hideSwipeHints() {
@@ -1425,7 +1838,7 @@ function onSwipeMove(e) {
   }
   if (swipe.mode !== 'h') return;
   const seq = swipeSeq();
-  const idx = Math.max(0, seq.indexOf(state.category));
+  const idx = swipeIndex(seq);
   const target = dx < 0 ? seq[idx + 1] : seq[idx - 1];
   const feedEl = $('#feed');
   const shift = Math.max(-46, Math.min(46, dx * 0.34));
@@ -1436,7 +1849,7 @@ function onSwipeMove(e) {
   const other = $(dx < 0 ? '#swipePrev' : '#swipeNext');
   if (other) { other.style.opacity = '0'; other.classList.remove('is-on'); }
   if (hint) {
-    hint.textContent = dx < 0 ? `${catShort(target)} →` : `← ${catShort(target)}`;
+    hint.textContent = dx < 0 ? `${target.label} →` : `← ${target.label}`;
     hint.style.opacity = String(p);
     hint.classList.add('is-on');
   } else if (other) other.style.opacity = '0';
@@ -1451,22 +1864,17 @@ function onSwipeEnd(e) {
   const dt = Math.max(1, Date.now() - s.t);
   const velocity = Math.abs(dx) / dt;
   const seq = swipeSeq();
-  const idx = Math.max(0, seq.indexOf(state.category));
+  const idx = swipeIndex(seq);
   const target = dx < 0 ? seq[idx + 1] : seq[idx - 1];
   const far = Math.abs(dx) >= SWIPE_TRIGGER || (Math.abs(dx) >= 28 && velocity >= SWIPE_VELOCITY);
   resetSwipeVisual(true);
-  if (target && far && e.type !== 'touchcancel') switchCategoryBySwipe(target);
+  if (target && far && e.type !== 'touchcancel') switchSelectionBySwipe(target);
 }
 
-// 스와이프로 품목 이동 — 상단 칩을 누른 것과 똑같이 동작(대분류는 유지, 전체로 돌아가면 전체 칩 목록)
-function switchCategoryBySwipe(cat) {
-  state.category = cat;
-  if (cat === 'all') state.major = 'all';
-  state.limit = PAGE;
-  saveSession();
-  renderChips();
-  render();
-  const chip = $(`#catChips .chip[data-cat="${cat}"]`);
+// 스와이프로 품목 이동 — 칩을 누른 것과 똑같이 동작
+function switchSelectionBySwipe(target) {
+  applySelection(target.macro, target.sub || '', target.type || '', { scroll: false });
+  const chip = $('#macroChips .chip.is-on') || $('#subChips .subchip.is-on');
   if (chip) chip.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
   const feedEl = $('#feed');
   feedEl.classList.remove('is-swap');
@@ -1475,11 +1883,14 @@ function switchCategoryBySwipe(cat) {
   setTimeout(() => feedEl.classList.remove('is-swap'), 380);
 }
 
-/* ───────────── 세션 복원 (품목·스크롤·트레이 — 탭을 닫으면 사라짐) ───────────── */
+/* ───────────── 세션 복원 (카테고리·브랜드·스크롤·트레이 — 탭을 닫으면 사라짐) ───────────── */
 
 function saveSession() {
   try {
-    sessionStorage.setItem(SS.sess, JSON.stringify({ cat: state.category, major: state.major, scrollY: Math.round(window.scrollY || 0), tray: state.tray }));
+    sessionStorage.setItem(SS.sess, JSON.stringify({
+      macro: state.macro, sub: state.sub, type: state.type, brands: state.brands,
+      scrollY: Math.round(window.scrollY || 0), tray: state.tray,
+    }));
   } catch { /* 저장소 막힘 무시 */ }
 }
 
@@ -1487,29 +1898,54 @@ function readSession() {
   try { return JSON.parse(sessionStorage.getItem(SS.sess) || 'null'); } catch { return null; }
 }
 
-// 첫 로드에만 — 저장된 품목·트레이를 되살리고 스크롤 위치를 돌려준다
+// 첫 로드에만 — 저장된 카테고리·브랜드·트레이를 되살리고 스크롤 위치를 돌려준다
 function restoreSession() {
   const sess = readSession();
   if (!sess || typeof sess !== 'object') return 0;
   if (Array.isArray(sess.tray)) state.tray = sess.tray.filter((id) => productIndex.has(id)).slice(0, TRAY_MAX);
-  if (sess.cat && (sess.cat === 'all' || catCounts[sess.cat])) {
-    state.category = sess.cat;
-    if (sess.cat === 'all') state.major = 'all';
-    else if (sess.major && majorCats(sess.major).includes(sess.cat)) state.major = sess.major;
-    else state.major = MAJOR_OF[sess.cat] || 'all';
+  if (Array.isArray(sess.brands)) state.brands = sess.brands.filter((k) => brandIndex.has(k));
+  let macro = '', sub = '', type = '';
+  if (sess.macro && MACRO_LABEL[sess.macro]) { macro = sess.macro; sub = sess.sub || ''; type = sess.type || ''; }
+  else if (sess.cat) { const d = DEEP_CAT[sess.cat]; if (d) { macro = d.macro; sub = d.sub || ''; type = d.type || ''; } }
+  else if (sess.major === 'fashion') macro = 'apparel';
+  if (macro) {
+    if (macro === 'all' || !(SUB_ORDER[macro] || []).includes(sub)) sub = '';
+    if (!(macro === 'apparel' && sub === 'outer' && TYPE_LABEL[type])) type = '';
+    state.macro = macro; state.sub = sub; state.type = type;
     return Math.max(0, Number(sess.scrollY) || 0);
   }
   return 0;
 }
 
-/* ───────────── v1.4.1 딥링크 (?cat= · ?sort= · #cat= · #sort=) ───────────── */
+/* ───────────── 딥링크 (?cat= · ?brand= · ?sort= · #cat= · #brand= · #sort=) ───────────── */
 
 const SORTS = ['score', 'popular', 'discount', 'rising'];
-const MAJOR_IDS = ['fashion', 'beauty', 'life', 'etc'];
+// ?cat= 키 → 대분류·소분류·아우터 세부유형 (v1.4.1 키 longsleeve·other 와 대분류 fashion 도 그대로 지원)
+const DEEP_CAT = {
+  all: { macro: 'all' },
+  apparel: { macro: 'apparel' }, fashion: { macro: 'apparel' },
+  shoes: { macro: 'shoes' },
+  acc: { macro: 'acc' }, bag: { macro: 'acc', sub: 'bag' }, hat: { macro: 'acc', sub: 'hat' }, accessory: { macro: 'acc', sub: 'accessory' },
+  beauty: { macro: 'beauty' },
+  life: { macro: 'life' }, living: { macro: 'life', sub: 'living' }, food: { macro: 'life', sub: 'food' },
+  etc: { macro: 'etc' }, other: { macro: 'etc' },
+  outer: { macro: 'apparel', sub: 'outer' },
+  knit: { macro: 'apparel', sub: 'knit' }, longsleeve: { macro: 'apparel', sub: 'top' }, top: { macro: 'apparel', sub: 'top' },
+  pants: { macro: 'apparel', sub: 'pants' }, skirt: { macro: 'apparel', sub: 'skirt' },
+  onepiece: { macro: 'apparel', sub: 'onepiece' }, homewear: { macro: 'apparel', sub: 'homewear' }, underwear: { macro: 'apparel', sub: 'underwear' },
+  padding: { macro: 'apparel', sub: 'outer', type: 'padding' }, coat: { macro: 'apparel', sub: 'outer', type: 'coat' },
+  jacket: { macro: 'apparel', sub: 'outer', type: 'jacket' }, jumper: { macro: 'apparel', sub: 'outer', type: 'jumper' },
+  fleece: { macro: 'apparel', sub: 'outer', type: 'fleece' }, mustang: { macro: 'apparel', sub: 'outer', type: 'mustang' },
+  wind: { macro: 'apparel', sub: 'outer', type: 'wind' }, vest: { macro: 'apparel', sub: 'outer', type: 'vest' },
+  skincare: { macro: 'beauty', sub: 'skincare' }, makeup: { macro: 'beauty', sub: 'makeup' },
+  cleansing: { macro: 'beauty', sub: 'cleansing' }, fragrance: { macro: 'beauty', sub: 'fragrance' }, hairbody: { macro: 'beauty', sub: 'hairbody' },
+  sneakers: { macro: 'shoes', sub: 'sneakers' }, boots: { macro: 'shoes', sub: 'boots' }, slipper: { macro: 'shoes', sub: 'slipper' },
+  loafer: { macro: 'shoes', sub: 'loafer' }, shoes_etc: { macro: 'shoes', sub: 'shoes_etc' },
+};
 
-// 쿼리스트링 → 해시(#cat=beauty&sort=discount) 순으로 읽어 cat·sort 만 뽑는다 (그 밖의 파라미터는 무시)
+// 쿼리스트링 → 해시(#cat=beauty&sort=discount&brand=…) 순으로 읽어 cat·brand·sort 만 뽑는다 (그 밖의 파라미터는 무시)
 function readDeepLink() {
-  const out = { cat: '', sort: '' };
+  const out = { cat: '', sort: '', brand: '' };
   const parts = [location.search || '', (location.hash || '').replace(/^#/, '')];
   for (const part of parts) {
     if (!part) continue;
@@ -1517,28 +1953,40 @@ function readDeepLink() {
     try { q = new URLSearchParams(part); } catch { continue; }
     if (!out.cat) out.cat = String(q.get('cat') || '').trim().toLowerCase();
     if (!out.sort) out.sort = String(q.get('sort') || '').trim().toLowerCase();
+    if (!out.brand) out.brand = String(q.get('brand') || '').trim();
   }
   return out;
 }
 
-// 첫 로드에만 — 링크의 cat·sort 를 화면에 적용한다. 세션 품목·스크롤 복원보다 우선하고, localStorage 의 정렬 설정은 덮어쓰지 않는다.
-// 돌려주는 값: 품목(?cat=)이 실제로 바뀌었는지 (그때만 세션 스크롤 복원을 건너뛴다)
+// 첫 로드에만 — 링크의 cat·brand·sort 를 화면에 적용한다. 세션 복원보다 우선하고, localStorage 의 정렬 설정은 덮어쓰지 않는다.
+// 돌려주는 값: 링크가 실제로 적용됐는지 (그때만 세션 스크롤 복원을 건너뛴다)
 function applyDeepLink() {
   const link = readDeepLink();
-  let catApplied = false;
-  if (link.sort && SORTS.includes(link.sort)) state.sort = link.sort;
+  let applied = false;
+  if (link.sort && SORTS.includes(link.sort)) { state.sort = link.sort; applied = true; }
   if (link.cat) {
-    if (link.cat === 'all') {
-      state.category = 'all'; state.major = 'all'; catApplied = true;
-    } else if (CAT_ORDER.includes(link.cat) && (catCounts[link.cat] || 0) > 0) {
-      state.category = link.cat; state.major = MAJOR_OF[link.cat] || 'all'; catApplied = true;
-    } else if (MAJOR_IDS.includes(link.cat)) {
-      // 대분류 이름(예: ?cat=fashion) → 전체 품목에 그 대분류 칩 묶음을 보여 준다
-      state.category = 'all'; state.major = link.cat; catApplied = true;
+    const sel = DEEP_CAT[link.cat];
+    if (sel) {
+      const macro = sel.macro || 'all';
+      let sub = sel.sub || '';
+      let type = sel.type || '';
+      if (macro === 'all') {
+        state.macro = 'all'; state.sub = ''; state.type = ''; applied = true;
+      } else if ((macroTotals[macro] || 0) > 0) {
+        // 실제 데이터에 없는 소분류·유형이면 그 위 분류로 안전 폴백
+        if (sub && !((subTotals[`${macro}/${sub}`] || 0) > 0)) { sub = ''; type = ''; }
+        if (type && !((typeTotals[type] || 0) > 0)) type = '';
+        state.macro = macro; state.sub = sub; state.type = type; applied = true;
+      }
+      state.limit = PAGE;
     }
   }
-  if (catApplied) state.limit = PAGE;
-  return catApplied;
+  if (link.brand) {
+    const keys = link.brand.split(',').map(brandKeyOf).filter(Boolean);
+    const found = keys.filter((k) => brandIndex.has(k));
+    if (found.length) { state.brands = [...new Set(found)]; applied = true; }
+  }
+  return applied;
 }
 
 /* ───────────── 스크롤 ↑/↓ ───────────── */
@@ -1565,23 +2013,71 @@ function onScroll() {
 /* ───────────── 이벤트 연결 ───────────── */
 
 function bindEvents() {
-  // 품목 칩
-  $('#catChips').addEventListener('click', (e) => {
+  // 대분류 칩 (1줄) — 이미 선택된 대분류를 다시 누르면 그 대분류 전체로 (소분류·세부유형 해제)
+  $('#macroChips').addEventListener('click', (e) => {
     const chip = e.target.closest('.chip');
     if (!chip) return;
-    state.category = chip.dataset.cat;
-    state.limit = PAGE;
-    saveSession();
-    render();
+    applySelection(chip.dataset.macro, '', '');
     requestAnimationFrame(() => chip.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }));
   });
-  $('#allChip').addEventListener('click', () => {
-    state.category = 'all';
-    state.major = 'all';
+  $('#allChip').addEventListener('click', () => applySelection('all', '', ''));
+
+  // 소분류 칩 (2번째 줄 · 아우터 세부유형 포함)
+  $('#subChips').addEventListener('click', (e) => {
+    const chip = e.target.closest('.subchip');
+    if (!chip) return;
+    if (chip.hasAttribute('data-sub-back')) { applySelection(state.macro, '', ''); return; }
+    const sub = chip.dataset.sub || '';
+    const type = chip.dataset.type || '';
+    if (state.macro === 'apparel' && sub === 'outer') {
+      // '아우터 전체'(type='')면 아우터로, 유형 칩은 같은 유형을 다시 누르면 해제
+      const nextType = type && state.type === type ? '' : type;
+      applySelection('apparel', 'outer', nextType);
+      return;
+    }
+    // 같은 소분류를 다시 누르면 해제(대분류 전체)
+    applySelection(state.macro, state.sub === sub ? '' : sub, '');
+  });
+
+  // 브랜드 칩 (3번째 줄) — 토글 · 여러 개 동시 선택
+  $('#brandChips').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-brand-key]');
+    if (!chip) return;
+    toggleBrandKey(chip.dataset.brandKey);
+  });
+  $('#brandMoreBtn').addEventListener('click', openBrandSheet);
+  $('#brandMorePill').addEventListener('click', openBrandSheet);
+  $('#brandSheetClose').addEventListener('click', closeBrandSheet);
+  $('#brandSheet').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) { closeBrandSheet(); return; }
+    const row = e.target.closest('[data-brand-key]');
+    if (!row) return;
+    const key = row.dataset.brandKey;
+    if (!brandIndex.has(key)) return;
+    if (!brandDraft) brandDraft = new Set(state.brands);
+    const counts = brandCountsLive();
+    if (!(counts.get(key) > 0)) { toast('이 카테고리에는 해당 브랜드 상품이 없어요'); return; }
+    if (brandDraft.has(key)) brandDraft.delete(key); else brandDraft.add(key);
+    renderBrandSheet();
+  });
+  $('#brandSearch').addEventListener('input', renderBrandSheet);
+  $('#brandApplyBtn').addEventListener('click', () => {
+    if (brandDraft) state.brands = [...brandDraft];
+    state.limit = PAGE;
+    closeBrandSheet();
+    saveSession();
+    render();
+  });
+  $('#brandResetBtn').addEventListener('click', () => {
+    if (brandDraft) brandDraft.clear();
+    state.brands = [];
     state.limit = PAGE;
     saveSession();
-    renderChips();
+    renderBrandSheet();
     render();
+  });
+  $('#filterNote').addEventListener('click', (e) => {
+    if (e.target.closest('#filterResetBtn')) resetAllFilters();
   });
 
   // 정렬 · 빠른 필터
@@ -1622,22 +2118,22 @@ function bindEvents() {
     render();
   });
 
-  // 2단 카테고리 시트
+  // 2단 카테고리 시트 (왼쪽 대분류 → 오른쪽 소분류·아우터 세부유형)
   $('#catSheetClose').addEventListener('click', closeCatSheet);
-  $('#catResetBtn').addEventListener('click', () => { closeCatSheet(); applyCategory('all'); });
+  $('#catResetBtn').addEventListener('click', () => { closeCatSheet(); resetAllFilters(); });
   $('#catMajor').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-major]');
     if (!btn) return;
-    catSheetMajor = btn.dataset.major;
+    catSheetMacro = btn.dataset.major;
     renderCatSheet();
-    const on = $(`#catMajor [data-major="${catSheetMajor}"]`);
+    const on = $(`#catMajor [data-major="${catSheetMacro}"]`);
     if (on) on.focus();
   });
   $('#catMinor').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-cat]');
+    const btn = e.target.closest('[data-sheet-macro]');
     if (!btn) return;
     closeCatSheet();
-    applyCategory(btn.dataset.cat);
+    applySelection(btn.dataset.sheetMacro, btn.dataset.sheetSub || '', btn.dataset.sheetType || '');
   });
   $('#catSheet').addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeCatSheet();
@@ -1652,6 +2148,7 @@ function bindEvents() {
       return;
     }
     if (!$('#catSheet').hidden) closeCatSheet();
+    if (!$('#brandSheet').hidden) closeBrandSheet();
     setView(tab.dataset.tab);
   });
 
@@ -1676,13 +2173,7 @@ function bindEvents() {
     const more = e.target.closest('[data-more]');
     if (more) { state.limit += PAGE; renderFeed(); requestAnimationFrame(syncAllSegs); return; }
     const reset = e.target.closest('[data-reset-filters]');
-    if (reset) {
-      state.category = 'all'; state.major = 'all'; state.malls = []; state.hot = false; state.cross = false; state.limit = PAGE;
-      lsSet(LS.malls, state.malls);
-      renderChips();
-      render();
-      return;
-    }
+    if (reset) { resetAllFilters(); return; }
     const sv = e.target.closest('[data-savedview]');
     if (sv) { state.savedView = sv.dataset.savedview; renderSaved(); requestAnimationFrame(syncAllSegs); return; }
     const clear = e.target.closest('[data-clear]');
@@ -1778,6 +2269,7 @@ function bindEvents() {
     if (e.key !== 'Escape') return;
     if (!$('#cmpSheet').hidden) closeCompareSheet();
     else if (!$('#catSheet').hidden) closeCatSheet();
+    else if (!$('#brandSheet').hidden) closeBrandSheet();
     else if (!$('#mallSheet').hidden) closeMallSheet();
     else if (!$('#tray').hidden) clearTray();
   });
@@ -1804,18 +2296,18 @@ function boot() {
 
   loadFeed()
     .then(() => {
-      // 같은 탭에서 새로고침했다면 보던 품목·스크롤 위치·빠른 비교 트레이를 그대로 되살린다
+      // 같은 탭에서 새로고침했다면 보던 카테고리·브랜드·스크롤 위치·빠른 비교 트레이를 그대로 되살린다
       const restored = restoreSession();
-      // v1.4.1 — 링크로 들어온 ?cat=·?sort= (또는 #cat=·#sort=) 가 세션 복원보다 우선한다
-      const linkedCat = applyDeepLink();
+      // 링크로 들어온 ?cat=·?brand=·?sort= (또는 #cat=·#brand=·#sort=) 가 세션 복원보다 우선한다
+      const linked = applyDeepLink();
       renderChips();
-      if (linkedCat && state.category !== 'all') {
-        const chip = $(`#catChips .chip[data-cat="${state.category}"]`);
+      if (linked) {
+        const chip = $('#subChips .subchip.is-on') || $('#macroChips .chip.is-on');
         if (chip) requestAnimationFrame(() => chip.scrollIntoView({ inline: 'center', block: 'nearest' }));
       }
       setView('rank');
       renderTray();
-      if (!linkedCat && restored > 0) requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, restored)));
+      if (!linked && restored > 0) requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, restored)));
       onScroll();
     })
     .catch(() => {

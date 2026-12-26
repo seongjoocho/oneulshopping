@@ -28,7 +28,7 @@
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="preload" href="./fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin>
-  <link rel="stylesheet" href="./css/styles.css?v=141">
+  <link rel="stylesheet" href="./css/styles.css?v=150">
 </head>
 <body>
   <div class="app" id="app">
@@ -57,13 +57,29 @@
           </div>
         </div>
 
-        <!-- 품목 칩 (전체 고정 + 선택된 대분류의 중분류 가로 스크롤 + ∨ 쇼핑몰 시트) -->
+        <!-- v1.5.0 — 대분류 가로 칩 (전체 고정 + 대분류 + ∨ 쇼핑몰 시트) -->
         <div class="chips-wrap" id="chipsWrap">
-          <button class="chip chip-all is-on" id="allChip" type="button" data-cat="all" aria-pressed="true">전체</button>
-          <nav class="chips" id="catChips" aria-label="품목 선택"></nav>
+          <button class="chip chip-all is-on" id="allChip" type="button" data-macro="all" aria-pressed="true">전체</button>
+          <nav class="chips" id="macroChips" aria-label="대분류 선택"></nav>
           <button class="chips-more" id="mallSheetBtn" type="button" aria-label="쇼핑몰 선택" title="쇼핑몰 선택">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
           </button>
+        </div>
+
+        <!-- v1.5.0 — 2번째 줄: 소분류 칩 (대분류를 고르면 펼쳐진다 · 3건 이상만 · 건수 표시) -->
+        <div class="subchips-wrap" id="subChipsWrap" hidden>
+          <div class="subchips" id="subChips" role="group" aria-label="소분류 선택"></div>
+        </div>
+
+        <!-- v1.5.0 — 3번째 줄: 브랜드 필터 (브랜드 > + 인기 브랜드 칩 + 더보기 검색 시트) -->
+        <div class="brandbar" id="brandBar" hidden>
+          <button class="brand-lead" id="brandMoreBtn" type="button" aria-label="브랜드 검색해서 고르기" title="브랜드 검색해서 고르기">브랜드<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+          <div class="brand-chips" id="brandChips" role="group" aria-label="인기 브랜드"></div>
+          <button class="brand-more" id="brandMorePill" type="button" aria-label="브랜드 전체 검색" title="브랜드 전체 검색">더보기</button>
+        </div>
+        <div class="filter-note" id="filterNote" hidden>
+          <span class="filter-note-text" id="filterNoteText"></span>
+          <button class="filter-reset" id="filterResetBtn" type="button">전체 초기화</button>
         </div>
 
         <!-- 정렬 바 -->
@@ -148,7 +164,7 @@
       <div class="sheet sheet-cat" role="dialog" aria-modal="true" aria-labelledby="catSheetTitle" tabindex="-1">
         <div class="sheet-grab" aria-hidden="true"></div>
         <h2 class="sheet-title" id="catSheetTitle">카테고리</h2>
-        <p class="sheet-desc">대분류를 고르면 중분류가 바로 펼쳐져요.</p>
+        <p class="sheet-desc">대분류를 고르면 소분류가 바로 펼쳐져요. 상품이 3개 이상인 분류만 보여 드려요.</p>
         <button class="sheet-close" id="catSheetClose" type="button" aria-label="닫기" title="닫기">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
@@ -158,6 +174,28 @@
         </div>
         <div class="cat-foot">
           <button class="btn-ghost" id="catResetBtn" type="button">전체 상품 보기</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ───────── v1.5.0 브랜드 검색 시트 (전체 브랜드 · 검색 · 복수선택) ───────── -->
+    <div class="sheet-backdrop" id="brandSheet" hidden>
+      <div class="sheet sheet-brand" role="dialog" aria-modal="true" aria-labelledby="brandSheetTitle" tabindex="-1">
+        <div class="sheet-grab" aria-hidden="true"></div>
+        <h2 class="sheet-title" id="brandSheetTitle">브랜드 찾기</h2>
+        <p class="sheet-desc" id="brandSheetDesc">브랜드 이름으로 찾아 여러 개 골라 보세요.</p>
+        <button class="sheet-close" id="brandSheetClose" type="button" aria-label="닫기" title="닫기">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+        <label class="brand-search-wrap">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input class="brand-search" id="brandSearch" type="search" placeholder="브랜드 이름 검색 (예: 노스페이스)" autocomplete="off" enterkeyhint="search" aria-label="브랜드 검색">
+        </label>
+        <div class="brand-list" id="brandList" role="group" aria-label="브랜드 목록"></div>
+        <p class="brand-sheet-note">브랜드 미표기 상품(폴더 등)은 필터에서 제외돼요</p>
+        <div class="sheet-foot">
+          <button class="btn-ghost" id="brandResetBtn" type="button">초기화</button>
+          <button class="btn-primary" id="brandApplyBtn" type="button">적용</button>
         </div>
       </div>
     </div>
@@ -198,6 +236,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=141"></script>
+  <script type="module" src="./js/app.js?v=150"></script>
 </body>
 </html>
