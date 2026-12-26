@@ -129,7 +129,7 @@ const SITE_CATEGORY_RULES = [
 
 // 15 브랜드 힌트 — 이름만으로 못 가릴 때 브랜드로 확정
 const BRAND_SHOE_RE = /^(어그|ugg|살로몬|salomon|미즈노|mizuno|캠퍼|camper|크록스|crocs|닥터마틴|dr\.?\s*martens|아식스|asics|휠라|fila|스케쳐스|skechers|푸마|puma)$/i;
-const BRAND_NB_CODE_RE = /^(?:NB[A-Z]{2,}\d*|U\d{3}[A-Z]{2,}|\d{3,4}\s*V\d+)/i; // 뉴발란스 모델 코드
+const BRAND_NB_CODE_RE = /^(?:NB[A-Z]{2,}\d*|[A-Z]{1,2}\d{3,4}[A-Z0-9]{2,}|\d{3,4}\s*V\d+)/i; // 뉴발란스 모델 코드 (W480SK5 · MT410GC5 · ML2002R0 · U74096I …)
 const BRAND_FOOD_RE = /(식품|우유|농산|축산|수산|정육|푸드|오리|목장|농장|청과|과일|베이커리|제과|식당|반찬|김치)/;
 const BRAND_LIVING_RE = /(침대|가구|생활|홈)/;
 

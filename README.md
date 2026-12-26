@@ -1,13 +1,14 @@
-# 오늘의쇼핑 (오쇼) v1.3 — 14곳 인기 상품 품목별 통합 랭킹
+# 오늘의쇼핑 (오쇼) v1.3.1 — 21곳 인기 상품 품목별 통합 랭킹
 
 > 저장소: <https://github.com/seongjoocho/oneulshopping> · 웹앱: `app/` (정적 · 빌드 없음) · 수집기: `collector/` (Node 18+ 무의존성)
-> 14개 쇼핑몰의 **공개 인기 랭킹**에서 상품명·가격·순위·원문 링크만 모아, **품목별(패딩·아우터·니트·긴팔·바지·신발·뷰티·리빙·식품) 통합 순위**로 보여 주는 웹 MVP입니다.
-> **v1.3.0 (2026-12-26)**: 정렬 4단에 **`급상승`** 추가(직전 수집 대비 몰 안 순위 상승 폭 · 카드 배지 `▲12`/`NEW`) · 교차 상품 가격 아래 **`최저가 · N몰`** 라벨 · 카드 **롱프레스(380ms) 빠른 비교 트레이**(최대 3개 나란히 · 사진·몰·가격·할인률·바로가기) · **좌우 스와이프 품목 이동**(세로 스크롤 락 · 히어로/칩바 충돌 없음) · 2단 카테고리 시트에서 `기타` 대분류 분리 · 세션 복원(품목·스크롤·트레이) · `?v=130`.
+> 21개 쇼핑몰의 **공개 인기 랭킹**에서 상품명·가격·순위·원문 링크만 모아, **품목별(패딩·아우터·니트·긴팔·바지·신발·뷰티·리빙·식품) 통합 순위**로 보여 주는 웹 MVP입니다.
+> **v1.3.1 (2026-12-26)**: 쇼핑몰 **14곳 → 21곳** 확장 — 실측 통과한 7곳(**EQL · GS샵 · 신세계라이브쇼핑 · 뉴발란스 · 코오롱몰 · 폴더 · 옥션**) 추가(신규몰 몰당 최대 100건 · 폴더는 5페이지) · 옥션 EUC-KR 본문 디코드 · 쇼핑몰 시트 22개(전체+21곳) · 상태줄·제목 `21곳` · 폴더(신발 랭킹)·뉴발란스 모델코드 품목 보정 · `?v=131`.
+> **v1.3.0 (2026-12-26)**:  정렬 4단에 **`급상승`** 추가(직전 수집 대비 몰 안 순위 상승 폭 · 카드 배지 `▲12`/`NEW`) · 교차 상품 가격 아래 **`최저가 · N몰`** 라벨 · 카드 **롱프레스(380ms) 빠른 비교 트레이**(최대 3개 나란히 · 사진·몰·가격·할인률·바로가기) · **좌우 스와이프 품목 이동**(세로 스크롤 락 · 히어로/칩바 충돌 없음) · 2단 카테고리 시트에서 `기타` 대분류 분리 · 세션 복원(품목·스크롤·트레이) · `?v=130`.
 > **v1.2.x (2026-12-26)**: 히어로 수동 스와이프 캐러셀(3장) · 3:4 사진 카드 그리드 · 하단 독 `카테고리` 2단 시트 · 몰별 가격 비교 시트 · 히어로 1위 상품 그리드 중복 제거.
 > **v1.1.1 (2026-12-25)**: 2차 재검수 잔여 결함 마감 — 발마칸(단독)→아우터, 토륨/세륨→패딩, 후드집업→아우터, 잠옷·파자마→기타, 헤드폰·시계→기타, 패딩·퀼팅 코트 7건→아우터, 같은 몰 색상 접미사(`- 블랙`·`(black)`)·리퍼브 표기 중복 제거(정품 우선), 묶음 상품 종합 점수 -12점 감점, 정렬별 가이드 문구 동적 전환, `feed.json` preload, 첫 화면 24개 eager·정렬 전환 시 상단 카드 즉시 로드, `?v=111`.
 > **v1.1 (2026-12-25)**: 교차 QA 치명·권장 결함 전수 수정 — 품목 분류기 전면 보강(아우터 탭 신설 · 오분류 0건 목표), 중복 제거(같은 URL·같은 몰 옵션), `N곳 인기` 교차 매칭 강화(같은 브랜드+핵심 토큰), 정가 없는 할인율 숨김, 묶음 상품(연합전/기획전/모음전) 할인순 감점, feed.json 508KB→265KB 경량화(열 기반) + 첫 화면 20개 eager·±600px 선로드, 정렬 배지 문구 일치, 설정 소비자 문구, 모바일 헤더 저장함 버튼 정리, 캐시 버스터 v=110.
 
-## 수집 대상 14곳 (2026-12-25 실측 · 14/14 성공 · 원본 1,001건 → 중복 정리 21건 제거 → 980건)
+## 수집 대상 21곳 (2026-12-26 실측 · 21/21 성공 · 원본 1,481건 → 중복 정리 39건 제거 → 1,442건)
 
 | # | 몰 | 방식 | 수집 건수 | 비고 |
 |---|---|---|---|---|
@@ -25,8 +26,15 @@
 | 12 | CJ온스타일 | JSON `display-frontapi.cjonstyle.com/rank/list?ctgId=G00011&rankTpCd=c016&size=50&pmType=PC` | 50 | |
 | 13 | 화해 | HTML `__NEXT_DATA__` (`/rankings`) | 20 | 기본 '급상승' |
 | 14 | 하프클럽 | HTML `__NUXT_DATA__` (devalue 평탄 배열 직접 디코딩) | 100 | `/best` → `/best/product?interval=24` |
+| 15 | **EQL(한섬)** | HTML `/display/snbList` (`a.link_wrap.go-product-detail` · 주석 가격 무시) | 30 | 이번 주 베스트 10 + MD'S PICK 10 + EQUAL 우먼 10 · 원본 30건 중 중복 정리 |
+| 16 | **GS샵** | HTML `with.gsshop.com/main/V2/ranking?mseq=W00656` (`article.prd-item` 200건 → 상위 100건) | 100 | 평점·상품평 포함 · 원가 없는 상품은 할인율 0 |
+| 17 | **신세계라이브쇼핑** | HTML `m.shinsegaetvshopping.com/category/ranking?viewType=` (`goPage('/display/detail/{id}')` · `.rank_num`) | 30 | 실시간 랭킹 · 브랜드명 `strong.goods__name-brand` |
+| 18 | **뉴발란스 KR** | HTML `/product/featuredList.action?cIdx=1385&cateGrpCode=250100` (`.prdName_name` · `data-style`/`data-color`) | 28 | 상품 id = `style-color` · `productDetail.action` 링크 |
+| 19 | **코오롱몰** | HTML `/View/Best` Next.js RSC flight 안 `"bestItems":{...results[]}` JSON (중괄호 매칭 추출) | 100 | 1페이지 = 100건 / 전체 295건 · `wishPrice` = 정가 |
+| 20 | **폴더** | HTML `/shop/shopbrand.html?type=Y&xcode=013&mcode=001&page=N` (`li.item_list`) — 5페이지 | 97 | 신발 랭킹(한 페이지 20건) · 상대 이미지 → 절대 URL · `siteCategory=신발` |
+| 21 | **옥션** | HTML `corners.auction.co.kr/corner/categorybest.aspx` (**EUC-KR/ks_c_5601-1987 디코드** · `li.box_best-item-wrap` 200건 → 상위 100건) | 100 | 순위 없는 '맞춤 AI픽' 광고 블록 제외 · `content-type` charset 으로 자동 디코드 |
 
-- **수집 원칙**: 1회 실행 시 몰당 요청 1회 · 요청 사이 1.2초 딜레이 · 25초 타임아웃 · 재시도 없음.
+- **수집 원칙**: 1회 실행 시 몰당 요청 1회(폴더만 5페이지) · 요청 사이 1.2초 딜레이 · 25초 타임아웃 · 재시도 없음. 신규 7곳은 `NEW_MALL_CAP=100`으로 상위 100건까지만 저장(경량 유지 · feed.json 약 392KB / gzip 약 121KB).
 - **실패 처리**: 실패한 몰은 `sites[].ok=false` + `error` 를 기록하고, 직전 `feed.json` 의 그 몰 상품을 그대로 유지(없으면 0건 숨김). **가짜·샘플 카드 없음** (`totals.sample = 0`).
 - **법적 안전**: 쇼핑몰 공식 로고(BI) 미사용 — 몰 이름은 **텍스트 배지**만. 썸네일은 각 몰 이미지 서버 주소를 그대로 불러옴(재호스팅 없음).
 
@@ -49,13 +57,14 @@ work/oneulshopping/
 │  ├─ src/                         앱 전용 브리지 (native.js · ads.js · feed.js · native.css) — app/ 원본은 그대로
 │  └─ ios/                         Xcode 프로젝트 (Info.plist GADApplicationIdentifier · NSUserTrackingUsageDescription · AppIcon 1024)
 ├─ collector/
-│  ├─ collect.mjs                  14곳 파서 + 수집 실행 (CLI)
+│  ├─ collect.mjs                  21곳 파서 + 수집 실행 (CLI · EUC-KR 디코드)
 │  ├─ classify.mjs                 품목 자동 분류기
 │  ├─ ranking.mjs                  공정 종합 순위 + 교차 인기 매칭 + 정렬
-│  ├─ parsers.test.mjs             단위 테스트 63개 (node --test)
+│  ├─ parsers.test.mjs             단위 테스트 78개 (node --test)
 │  ├─ backfill.mjs                 v1.3 최초 배포용 rd(급상승 자리 수) 백필 스크립트
-│  └─ fixtures/                    실제 응답을 잘라 만든 테스트 픽스처 (312KB)
-├─ tools/capture_v13.py            Playwright 검증 162항목 + v1.3 스크린샷 (v1.2/v1.2.1 회귀 포함)
+│  └─ fixtures/                    실제 응답을 잘라 만든 테스트 픽스처 (388KB · 신규 7곳 포함)
+├─ tools/capture_v131.py           Playwright 검증 170항목 + v1.3.1 스크린샷 (21malls · auction · v1.3 이하 회귀 포함)
+├─ tools/capture_v13.py            Playwright 검증 162항목 + v1.3 스크린샷 (이전 버전)
 ├─ tools/capture_v12.py            Playwright 검증 117항목 + v1.2 스크린샷 (이전 버전)
 ├─ tools/capture_ios_shots.py      iOS App Store 스크린샷 4장 (1179×2556) 캡처 + 합성
 ├─ tools/make_ios_icon.py          iOS 앱 아이콘(1024×1024 RGB) · 스플래시 생성
@@ -74,20 +83,20 @@ work/oneulshopping/
 ## 실행
 
 ```bash
-# 수집 (14곳 → app/data/feed.json)
+# 수집 (21곳 → app/data/feed.json)
 node collector/collect.mjs
-node collector/collect.mjs --only=musinsa,ssg     # 일부 몰만 갱신 (나머지는 직전 feed 유지)
+node collector/collect.mjs --only=eql,gsshop,auction   # 일부 몰만 갱신 (나머지는 직전 feed 유지)
 node collector/collect.mjs --dry                   # 저장 없이 요약만
 
 # 단위 테스트
-node --test collector/parsers.test.mjs             # 63 tests
+node --test collector/parsers.test.mjs             # 78 tests
 node --test mobile/test/mobile.test.mjs            # 10 tests (모바일 브리지 상성)
 
 # 로컬 화면
 python3 -m http.server 8765 --directory app        # http://127.0.0.1:8765/
 
-# Playwright 검증 + 스크린샷 (v1.3)
-python3 tools/capture_v13.py
+# Playwright 검증 + 스크린샷 (v1.3.1 · 21곳)
+python3 tools/capture_v131.py
 ```
 
 ## 품목 분류 (`collector/classify.mjs` · v1.1)
@@ -119,16 +128,16 @@ python3 tools/capture_v13.py
 - **히어로 배지 문구**: 종합 `전체/품목 1위` + `종합 XX.X점` · 할인순 `할인 1위` + `N%` + `정가 대비 -XX,XXX원` · 인기순 `인기 1위` · N곳 인기 `교차 1위`.
 - 상단 가이드 1줄: `종합 = 인기 순위 62% + 할인율 18% + 리뷰 10% + 동시 인기 10%`.
 
-## feed.json 구조 (v1.3 · 열 기반 경량 JSON · 약 266KB)
+## feed.json 구조 (v1.3.1 · 열 기반 경량 JSON · 약 392KB / gzip 약 121KB)
 
 ```jsonc
 {
-  "app": "오늘의쇼핑", "version": "1.3.0",
-  "generatedAt": "2026-12-26T19:06:05+09:00", "generatedAtMs": 1798273565000,
+  "app": "오늘의쇼핑", "version": "1.3.1",
+  "generatedAt": "2026-12-26T19:39:39+09:00", "generatedAtMs": 1798281579980,
   // ↑ 직전 스냅샷 시각 — 급상승(rd)이 '무엇 대비' 인지 표시할 때 쓴다 (없으면 null)
-  "prevAt": 1798272365412,
-  "totals": { "products": 979, "sitesTotal": 14, "sitesOk": 14, "sitesFail": 0, "sample": 0 },
-  "categories": [ { "id": "all", "label": "전체", "count": 992 }, { "id": "padding", "label": "패딩", "count": 105 }, { "id": "outer", "label": "아우터", "count": 157 }, ... ],
+  "prevAt": 1798279565618,
+  "totals": { "products": 1442, "sitesTotal": 21, "sitesOk": 21, "sitesFail": 0, "sample": 0 },
+  "categories": [ { "id": "all", "label": "전체", "count": 1442 }, { "id": "padding", "label": "패딩", "count": 163 }, { "id": "outer", "label": "아우터", "count": 215 }, ... ],
   "sites": [ { "id": "musinsa", "name": "무신사", "group": "패션", "ok": true, "status": 200, "count": 101, "ms": 545, "error": null, "stale": false, "carried": false, "fetchedAt": "..." } ],
   // 상품 1건 = cols 순서대로 배열 한 줄 (키 이름 반복 제거 · 사용 안 하는 rank/siteTotal/review/rating/crossSites 제거)
   // v1.3: 맨 끝 rd = 직전 수집 대비 몰 안 순위 상승 자리 수 (+12 = 12자리 상승 · −3 = 하락 · 0 = 그대로 · null = 직전에 없던 신규 진입)
@@ -154,11 +163,11 @@ python3 tools/capture_v13.py
 
 ## 화면 (v1.1)
 
-- **상단**: `오쇼` 워드마크 + `992개 상품 · 14곳 · 09:31 갱신 · 약 1시간마다` + 품목 칩(전체 고정 + 가로 스크롤 · 아우터 포함 9개) + `∨` 쇼핑몰 필터 시트(전체 + 14곳 멀티 선택). 모바일 헤더의 저장함 아이콘은 숨김(하단 독 저장함이 주 진입, 데스크톱만 표시).
+- **상단**: `오쇼` 워드마크 + `1,442개 상품 · 21곳 · 19:39 갱신 · 약 1시간마다` + 품목 칩(전체 고정 + 가로 스크롤 · 아우터 포함 9개) + `∨` 쇼핑몰 필터 시트(전체 + 21곳 멀티 선택). 모바일 헤더의 저장함 아이콘은 숨김(하단 독 저장함이 주 진입, 데스크톱만 표시).
 - **정렬 바**: `종합 | 인기순 | 할인순` 3단 토글(리퀴드 알약) + `⚡ 지금 화제` / `N곳 인기` 필터 분리 + 가이드 1줄
 - **리스트**: 1위 톤온톤 히어로(정렬 기준 배지 · `종합 XX.X점`/`정가 대비 -원` · `기획전` 태그) + 순위 숫자 + 썸네일(`cover`, `top center` · 깨짐 fallback) + 몰 텍스트 배지 + `⚡ N곳 인기` + 브랜드/상품명(2줄 말줄임) + 최종가/원가(취소선)/할인율(정가 있을 때만) + 원문 새 탭 링크 + 저장/공유
 - **저장함**: `저장한 상품 | 최근 본 상품`(최대 50건) · 전체 삭제 · localStorage 전용
-- **설정 탭**: 화면 모드(시스템/라이트/다크) · 종합 순위 기준(인기 순위 62% + 할인율 18% + 리뷰·평점 10% + 여러 몰 동시 인기 10%) · 14곳 상태(`방금 확인 · 정상`) · 제휴 공시 · 약관
+- **설정 탭**: 화면 모드(시스템/라이트/다크) · 종합 순위 기준(인기 순위 62% + 할인율 18% + 리뷰·평점 10% + 여러 몰 동시 인기 10%) · 21곳 상태(`방금 확인 · 정상`) · 제휴 공시 · 약관
 - **하단**: 캡슐형 플로팅 글래스 독(`랭킹 · 뷰티 · 저장함 · 설정`) + 리퀴드 알약 · 탭을 옮기면 이전 필터를 초기화하고 토스트로 알림 · 첫 화면 24개 썸네일은 `loading="eager"`(정렬 전환 시 상단 카드도 즉시 src), 나머지는 ±600px 선로드(IntersectionObserver) · 양 끝 여백 168px로 독에 가리지 않음
 - **반응형**: 모바일 390px 단일 열 · 데스크톱(≥1000px) 2열 그리드(max 1040px) · 캐시 버스터 `?v=111`
 

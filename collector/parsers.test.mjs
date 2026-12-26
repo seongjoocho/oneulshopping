@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import {
   parseMusinsa, parse29cm, parseWconcept, parseNike, parseAbcmart, parseSsf, parseSsg, parseKurly,
   parseDaiso, parseHmall, parseCjonstyle, parseHwahae, parseHalfclub, decodeDevalue, hmallImageUrl,
+  parseEql, parseGsshop, parseShinsegae, parseNbkorea, parseKolonmall, parseFolderstyle, parseAuction,
+  decodeBody, SITES,
   extractBrandFromName, normalizeDiscount, encodeFeed, decodeFeed,
 } from './collect.mjs';
 import { classify, visibleCategories, CATEGORY_IDS } from './classify.mjs';
@@ -37,6 +39,12 @@ const PARSER_CASES = [
   ['cjonstyle', 'cjonstyle.json', parseCjonstyle, 3, '채컬렉티브', 1, 'https://display.cjonstyle.com/p/item/'],
   ['hwahae', 'hwahae.html', parseHwahae, 3, '잇츠스킨', 1, 'https://www.hwahae.co.kr/'],
   ['halfclub', 'halfclub.html', parseHalfclub, 100, '그레인온', 1, 'https://m.halfclub.com/product/'],
+  ['eql', 'eql.html', parseEql, 4, 'RANGE', 1, 'https://www.eqlstore.com/product/'],
+  ['gsshop', 'gsshop.html', parseGsshop, 3, '보리담은', 1, 'https://with.gsshop.com/prd/prd.gs?prdid='],
+  ['shinsegae', 'shinsegae.html', parseShinsegae, 4, '카라', 1, 'https://m.shinsegaetvshopping.com/display/detail/'],
+  ['nbkorea', 'nbkorea.html', parseNbkorea, 3, '뉴발란스', 1, 'https://www.nbkorea.com/product/productDetail.action?styleCode='],
+  ['kolonmall', 'kolonmall.html', parseKolonmall, 3, '커스텀멜로우', 1, 'https://www.kolonmall.com/Product/'],
+  ['folderstyle', 'folderstyle.html', parseFolderstyle, 3, '크록스', 1, 'https://www.folderstyle.com/shop/shopdetail.html?branduid='],
 ];
 
 for (const [id, file, fn, minCount, firstBrand, firstRank, urlPrefix] of PARSER_CASES) {
@@ -178,6 +186,126 @@ test('halfclub: devalue 평탄 배열 디코딩 · 최종가/원가/할인율', 
   assert.equal(it.discountRate, 8);
   assert.ok(it.image.startsWith('https://cdn2.halfclub.com/cdn/product/'));
   assert.equal(it.siteCategory, '식품 건강식품');
+});
+
+/* ───────────── v1.3.1 신규 7곳 파서 ───────────── */
+
+test('eql: 주석 처리된 가격은 무시 · 정가/할인율/현재가 · 순번 연속', () => {
+  const items = parseEql(fx('eql.html'));
+  assert.equal(items.length, 4);
+  assert.equal(items[0].price, 101760);
+  assert.equal(items[0].originalPrice, 159000);
+  assert.equal(items[0].discountRate, 36);
+  assert.equal(items[0].brand, 'RANGE');
+  assert.equal(items[0].url, 'https://www.eqlstore.com/product/GR8I26101516573/detail');
+  assert.ok(items[0].image.startsWith('https://cdn.eqlstore.com/'));
+  assert.deepEqual(items.map((x) => x.rank), [1, 2, 3, 4]);
+});
+
+test('gsshop: 원가 없는 상품은 할인율 0 · 평점/상품평 · rank 링크', () => {
+  const items = parseGsshop(fx('gsshop.html'));
+  assert.equal(items.length, 3);
+  assert.equal(items[0].price, 20610);
+  assert.equal(items[0].originalPrice, 22900);
+  assert.equal(items[0].discountRate, 10);
+  assert.equal(items[0].rating, 4.7);
+  assert.equal(items[0].reviewCount, 102);
+  const noOrig = items[2];
+  assert.equal(noOrig.originalPrice, null);
+  assert.equal(noOrig.discountRate, 0);
+  assert.equal(noOrig.price, 9900);
+  assert.equal(noOrig.reviewCount, 4794);
+  assert.ok(noOrig.url.includes('prdid=1013850847'));
+});
+
+test('shinsegae: 할인·원가 없는 상품(null) · 브랜드 · 랭킹 번호', () => {
+  const items = parseShinsegae(fx('shinsegae.html'));
+  assert.equal(items.length, 4);
+  assert.equal(items[0].name, '카라 오버핏 핸드메이드코트YMSH23FW953');
+  assert.equal(items[0].price, 112620);
+  assert.equal(items[0].originalPrice, 119800);
+  assert.equal(items[0].discountRate, 6);
+  assert.equal(items[2].brand, '페이지플린');
+  const noDisc = items[3];
+  assert.equal(noDisc.rank, 7);
+  assert.equal(noDisc.originalPrice, null);
+  assert.equal(noDisc.discountRate, 0);
+  assert.equal(noDisc.price, 27900);
+  assert.ok(noDisc.url.endsWith('/display/detail/1005197287'));
+});
+
+test('nbkorea: style-color id · data-src 이미지 · 상세 링크', () => {
+  const items = parseNbkorea(fx('nbkorea.html'));
+  assert.equal(items.length, 3);
+  assert.equal(items[0].id, 'NBPFZX102K-19');
+  assert.equal(items[0].brand, '뉴발란스');
+  assert.equal(items[0].name, 'W480SK5 (4E)');
+  assert.equal(items[0].price, 99000);
+  assert.equal(items[0].url, 'https://www.nbkorea.com/product/productDetail.action?styleCode=NBPFZX102K&colCode=19&cIdx=1385');
+  assert.ok(items[0].image.startsWith('https://image.nbkorea.com/NBRB_Product/'));
+});
+
+test('kolonmall: Next RSC flight 안 bestItems.results JSON 을 꺼낸다', () => {
+  const items = parseKolonmall(fx('kolonmall.html'));
+  assert.equal(items.length, 3);
+  assert.equal(items[0].id, 'CQCAW25714BKX');
+  assert.equal(items[0].brand, '커스텀멜로우');
+  assert.equal(items[0].price, 148490);
+  assert.equal(items[0].originalPrice, 479000);
+  assert.equal(items[0].discountRate, 69);
+  assert.equal(items[1].id, 'CWUAW25911BKX');
+  assert.ok(items[0].image.startsWith('https://images.kolonmall.com/'));
+  assert.equal(items[0].url, 'https://www.kolonmall.com/Product/CQCAW25714BKX');
+});
+
+test('folderstyle: 상대 이미지 → 절대 URL · 할인율 [62%] · branduid 링크', () => {
+  const items = parseFolderstyle(fx('folderstyle.html'));
+  assert.equal(items.length, 3);
+  assert.equal(items[0].id, '1100282508');
+  assert.equal(items[0].price, 19000);
+  assert.equal(items[0].originalPrice, 49900);
+  assert.equal(items[0].discountRate, 62);
+  assert.equal(items[0].image, 'https://www.folderstyle.com/shopimages/abcfolder/0040040002482.jpg?1795415412');
+  assert.equal(items[0].url, 'https://www.folderstyle.com/shop/shopdetail.html?branduid=1100282508');
+});
+
+test('auction: EUC-KR(ks_c_5601-1987) 본문을 디코드해야 한글이 깨지지 않는다', () => {
+  const bytes = fs.readFileSync(path.join(DIR, 'fixtures', 'auction.html'));
+  const html = decodeBody(bytes, 'text/html; charset=ks_c_5601-1987');
+  const items = parseAuction(html);
+  assert.equal(items.length, 3);
+  assert.equal(items[0].name, '더 시에나 리조트(제주 호텔/서귀포/서귀포시)');
+  assert.equal(items[0].price, 559650);
+  assert.equal(items[0].image, 'https://image.auction.co.kr/itemimage/50/94/42/50944210b3.jpg');
+  assert.equal(items[0].url, 'https://itempage3.auction.co.kr/detailview.aspx?ItemNo=D550274406');
+  assert.equal(items[2].originalPrice, 44660);
+  assert.equal(items[2].discountRate, 69);
+  assert.equal(items[2].price, 13400);
+  // UTF-8 로 잘못 디코드했을 때와 다른 한글 (깨짐 방지 회귀)
+  const wrong = decodeBody(bytes, 'text/html; charset=utf-8');
+  assert.ok(!parseAuction(wrong).some((x) => x.name === items[0].name));
+});
+
+test('v1.3.1: 수집 대상 21곳 — 신규 7곳이 SITES 에 들어 있다', () => {
+  assert.equal(SITES.length, 21);
+  for (const id of ['eql', 'gsshop', 'shinsegae', 'nbkorea', 'kolonmall', 'folderstyle', 'auction']) {
+    assert.ok(SITES.some((s) => s.id === id), id);
+  }
+});
+
+test('v1.3.1 분류: 뉴발란스 모델코드·폴더(신발 랭킹) — 신발이 아우터·패딩으로 새지 않는다', () => {
+  assert.equal(C('W480SK5 (4E)', '뉴발란스'), 'shoes');
+  assert.equal(C('MT410GC5 (2E)', '뉴발란스'), 'shoes');
+  assert.equal(C('ML2002R0', '뉴발란스'), 'shoes');
+  assert.equal(C('M1906RER', '뉴발란스'), 'shoes');
+  assert.equal(C('U74096I', '뉴발란스'), 'shoes');
+  assert.equal(C('U992GY (GREY)', '뉴발란스'), 'shoes');
+  // 폴더 랭킹은 siteCategory '신발' — '코트'·'다운'이 들어간 신발도 신발
+  assert.equal(C('나이키 코트 비전 로우 P NB', '', '신발', 'folderstyle'), 'shoes');
+  assert.equal(C('나이키 다운시프터 14', '', '신발', 'folderstyle'), 'shoes');
+  assert.equal(C('아디다스 그랜드 코트 컴포트', '', '신발', 'folderstyle'), 'shoes');
+  // 뉴발란스라도 의류는 그대로 의류
+  assert.equal(C('UNI 에센셜 클래식 기모 와이드 팬츠', '뉴발란스'), 'pants');
 });
 
 /* ───────────── 분류기 ───────────── */

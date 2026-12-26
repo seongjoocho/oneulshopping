@@ -1,10 +1,11 @@
-// 오늘의쇼핑(오쇼) v1.3.0 — 프론트엔드 (무의존성 ES 모듈)
+// 오늘의쇼핑(오쇼) v1.3.1 — 프론트엔드 (무의존성 ES 모듈)
 // 데이터: ./data/feed.json (수집기가 60분마다 갱신)
 // v1.2: 히어로 수동 스와이프 캐러셀(3장) · 3:4 사진 카드 그리드 · 2단 카테고리 시트
 // v1.2.1: 히어로 1번 슬라이드 상품은 그리드에서 제외(2위부터) · 1개뿐이면 1위 그대로
 // v1.3: 급상승 배지·정렬(직전 수집 대비 몰 안 순위) · 최저가·N몰 라벨 · 롱프레스 빠른 비교 트레이 · 좌우 스와이프 품목 이동 · 카테고리 시트에서 기타 분리
+// v1.3.1: 쇼핑몰 14곳 → 21곳 (EQL · GS샵 · 신세계라이브쇼핑 · 뉴발란스 · 코오롱몰 · 폴더 · 옥션) — 몰 개수 문구는 feed.json 기준으로 자동
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -26,7 +27,7 @@ const GUIDE = '인기 순위 + 할인율 + 리뷰 + 여러 몰 동시 인기';
 // 정렬·필터에 따라 헤더 아래 안내 문구를 바꾼다
 const GUIDE_BY_SORT = {
   score: '인기 순위 62% + 할인율 18% + 리뷰 10% + 동시 인기 10%',
-  popular: '14곳 쇼핑몰 실시간 인기 순위 기준',
+  popular: '쇼핑몰 실시간 인기 순위 기준',
   discount: '정가 대비 할인율 높은 순 (기획전 제외 우선)',
   rising: '직전 수집 대비 몰 안 순위가 많이 오른 상품 순',
 };
@@ -837,6 +838,10 @@ function renderSettings() {
 
 function guideText() {
   if (state.cross) return GUIDE_CROSS;
+  if (state.sort === 'popular') {
+    const n = Number(feed?.totals?.sitesTotal ?? feed?.sites?.length ?? 0);
+    if (n > 0) return `${n}곳 쇼핑몰 실시간 인기 순위 기준`;
+  }
   if (state.sort === 'rising') {
     if (!hasDelta) return GUIDE_RISING_FALLBACK;
     const hm = feed && feed.prevAt ? kstHM(feed.prevAt) : '';
@@ -862,7 +867,7 @@ function updateHeaderStats() {
   const stale = Date.now() - feed.generatedAtMs > 90 * 60 * 1000;
   const wide = window.matchMedia('(min-width: 680px)').matches;
   const total = Number(t.products || 0).toLocaleString();
-  // 모바일은 한 줄에 꼭 맞게 짧게 (예: "972건 · 14곳 · 23:06"), 넓은 화면은 자세히
+  // 모바일은 한 줄에 꼭 맞게 짧게 (예: "1,443건 · 21곳 · 23:06"), 넓은 화면은 자세히
   const parts = wide
     ? [`${total}개 상품`, `${t.sitesOk ?? 0}곳`, `${kstHM(feed.generatedAtMs)} 갱신`, '약 1시간마다']
     : [`${total}건`, `${t.sitesOk ?? 0}곳`, kstHM(feed.generatedAtMs)];

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// 오늘의쇼핑(오쇼) — 14곳 통합 수집기 v1.0
+// 오늘의쇼핑(오쇼) — 21곳 통합 수집기 v1.3.1 (14곳 + 신규 7곳: EQL·GS샵·신세계라이브쇼핑·뉴발란스·코오롱몰·폴더·옥션)
 // Node 18+ 무의존성 · 순차 수집(요청 사이 1.2초 딜레이) · 사이트별 25초 타임아웃 · 1회 시도
 // 사용법:
-//   node collector/collect.mjs                    → 14곳 전부 수집 → app/data/feed.json
+//   node collector/collect.mjs                    → 21곳 전부 수집 → app/data/feed.json
 //   node collector/collect.mjs --only=musinsa,ssg → 일부 몰만 다시 수집(나머지는 직전 feed.json 유지)
 //   node collector/collect.mjs --out=/tmp/x.json  → 출력 경로 변경
 //   node collector/collect.mjs --dry             → 파일 쓰지 않고 콘솔 요약만
@@ -23,7 +23,15 @@ const TIMEOUT_MS = 25000;
 /* ───────────── 공통 유틸 ───────────── */
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const stripTags = (s) => String(s || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+const decodeEntities = (s) => String(s || '')
+  .replace(/&nbsp;/g, ' ')
+  .replace(/&amp;/g, '&')
+  .replace(/&lt;/g, '<')
+  .replace(/&gt;/g, '>')
+  .replace(/&quot;/g, '"')
+  .replace(/&#0?39;|&#x27;/gi, "'")
+  .replace(/&frasl;/g, '/');
+const stripTags = (s) => decodeEntities(String(s || '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
 const toNum = (v) => {
   if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
   const n = Number(String(v ?? '').replace(/[^0-9.-]/g, ''));
@@ -503,7 +511,291 @@ export function parseHalfclub(html) {
   }).filter((x) => x.name && x.price > 0);
 }
 
-/* ───────────── 사이트 정의 (14곳) ───────────── */
+/* ───────────── v1.3.1 신규 7곳 파서 ───────────── */
+
+/** 응답 본문 디코드 — 옥션(ks_c_5601-1987)처럼 EUC-KR 로 오는 HTML 을 UTF-8 로 잘못 읽지 않게 */
+export function decodeBody(bytes, contentType = '') {
+  const cs = String(contentType || '').toLowerCase();
+  if (/euc-kr|ks_c_5601|cp949|ms949/.test(cs)) return new TextDecoder('euc-kr').decode(bytes);
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+/** EQL(한섬) — /display/snbList HTML (a.link_wrap.go-product-detail · 30건) */
+export function parseEql(html) {
+  const src = String(html);
+  const re = /<a\s+href="(\/product\/[^"]+\/detail)"\s+class="link_wrap go-product-detail"([\s\S]*?)>/g;
+  const out = [];
+  let m;
+  while ((m = re.exec(src))) {
+    const open = m[0];
+    const godNo = (open.match(/godNo="([^"]+)"/) || [])[1];
+    if (!godNo) continue;
+    const end = src.indexOf('</a>', re.lastIndex);
+    const block = src.slice(re.lastIndex, end < 0 ? undefined : end);
+    const clean = block.replace(/<!--[\s\S]*?-->/g, ' ');
+    const price = toNum((clean.match(/<span class="current">([\s\S]*?)<\/span>/) || [])[1] || '');
+    if (!(price > 0)) continue;
+    const name = decodeEntities((open.match(/godNm="([^"]+)"/) || [])[1] || '').replace(/\s+/g, ' ').trim();
+    if (!name) continue;
+    const norm = toNum((clean.match(/<del class="normal">([\s\S]*?)<\/del>/) || [])[1] || '');
+    const pct = intOrNull((clean.match(/<span class="discount">([\s\S]*?)<\/span>/) || [])[1] || '') || (norm > price ? Math.round((1 - price / norm) * 100) : 0);
+    const imgRaw = (block.match(/<img[^>]+src="([^"]+)"/) || [])[1] || '';
+    const brand = decodeEntities((open.match(/brndNm="([^"]+)"/) || [])[1] || (block.match(/<span class="brand">([\s\S]*?)<\/span>/) || [])[1] || '').trim();
+    out.push({
+      id: godNo,
+      rank: out.length + 1,
+      brand,
+      name,
+      price,
+      originalPrice: norm > price ? norm : null,
+      discountRate: pct,
+      image: imgRaw.startsWith('//') ? `https:${imgRaw}` : imgRaw,
+      url: `https://www.eqlstore.com/product/${godNo}/detail`,
+      reviewCount: null,
+      rating: null,
+      siteCategory: null,
+    });
+  }
+  return out;
+}
+
+/** GS샵 — with.gsshop.com/main/V2/ranking HTML 조각 (article.prd-item · 최대 200건) */
+export function parseGsshop(html) {
+  const blocks = String(html).split(/(?=<article class="prd-item)/).slice(1);
+  const out = [];
+  for (const raw of blocks) {
+    const end = raw.indexOf('</article>');
+    const b = end >= 0 ? raw.slice(0, end) : raw;
+    const id = (b.match(/data-prdcd="(\d+)"/) || [])[1];
+    const nameM = b.match(/<span class="prd-name">([\s\S]*?)<\/span>/);
+    const priceM = b.match(/<span class="set-price">[\s\S]*?<strong>([\d,]+)<\/strong>/);
+    if (!id || !nameM || !priceM) continue;
+    const name = stripTags(nameM[1]);
+    const price = toNum(priceM[1]);
+    if (!name || !(price > 0)) continue;
+    const normRaw = (b.match(/<del class="o-price">([\s\S]*?)<\/del>/) || [])[1] || '';
+    const norm = toNum(stripTags(normRaw));
+    const pct = intOrNull((b.match(/<span class="price-discount">[\s\S]*?<strong>(\d+)<\/strong>/) || [])[1] || '') || (norm > price ? Math.round((1 - price / norm) * 100) : 0);
+    const rank = intOrNull((b.match(/aria-label="Best (\d+)"/) || [])[1]) || intOrNull((b.match(/[?&]rank=(\d+)/) || [])[1]) || out.length + 1;
+    out.push({
+      id,
+      rank,
+      brand: stripTags((b.match(/<em class="brand-name">([\s\S]*?)<\/em>/) || [])[1] || ''),
+      name,
+      price,
+      originalPrice: norm > price ? norm : null,
+      discountRate: pct,
+      image: (b.match(/<img src="([^"]+)"/) || [])[1] || '',
+      url: `https://with.gsshop.com/prd/prd.gs?prdid=${id}&rank=${rank}`,
+      reviewCount: intOrNull((b.match(/<span class="user-comment">[\s\S]*?\(([\d,]+)건\)/) || [])[1] || ''),
+      rating: floatOrNull((b.match(/<span class="user-eval">[\s\S]*?<strong>([\d.]+)점<\/strong>/) || [])[1]),
+      siteCategory: null,
+    });
+  }
+  return out;
+}
+
+/** 신세계라이브쇼핑 — m.shinsegaetvshopping.com/category/ranking HTML (.rank_num 1~30) */
+export function parseShinsegae(html) {
+  const src = String(html);
+  const re = /goPage\('\/display\/detail\/(\d+)'\s*,\s*this\);?"[^>]*>\s*<span class="rank_num">(\d+)<\/span>/g;
+  const out = [];
+  let m;
+  while ((m = re.exec(src))) {
+    const id = m[1];
+    const rank = intOrNull(m[2]) || out.length + 1;
+    const end = src.indexOf('</a>', re.lastIndex);
+    const b = src.slice(re.lastIndex, end < 0 ? undefined : end);
+    const name = stripTags((b.match(/<span class="goods__name-item">([\s\S]*?)<\/span>/) || [])[1] || '');
+    const price = toNum((b.match(/<p class="goods__price-sale"><span>([\d,]+)<\/span>/) || [])[1] || '');
+    if (!name || !(price > 0)) continue;
+    const norm = toNum((b.match(/<p class="goods__price-origin"><span>([\d,]+)<\/span>/) || [])[1] || '');
+    const pct = intOrNull((b.match(/<p class="goods__price-discount"><span>(\d+)<\/span>/) || [])[1] || '') || (norm > price ? Math.round((1 - price / norm) * 100) : 0);
+    out.push({
+      id,
+      rank,
+      brand: stripTags((b.match(/<strong class="goods__name-brand">([\s\S]*?)<\/strong>/) || [])[1] || ''),
+      name,
+      price,
+      originalPrice: norm > price ? norm : null,
+      discountRate: pct,
+      image: (b.match(/<img src="([^"]+)"/) || [])[1] || '',
+      url: `https://m.shinsegaetvshopping.com/display/detail/${id}`,
+      reviewCount: null,
+      rating: null,
+      siteCategory: null,
+    });
+  }
+  return out;
+}
+
+/** 뉴발란스 KR — /product/featuredList.action HTML (div.pro_area · 28건) */
+export function parseNbkorea(html) {
+  const blocks = String(html).split(/(?=<li[^>]*>\s*<div class="pro_area)/).slice(1);
+  const out = [];
+  for (const raw of blocks) {
+    const styleM = raw.match(/data-style="([^"]+)"/);
+    const nameM = raw.match(/<p class="prdName_name">([\s\S]*?)<\/p>/);
+    const priceM = raw.match(/<div class="reduced_price">[\s\S]*?<p>([\d,]+)/);
+    if (!styleM || !nameM || !priceM) continue;
+    const name = stripTags(nameM[1]);
+    const price = toNum(priceM[1]);
+    if (!name || !(price > 0)) continue;
+    const color = (raw.match(/data-color="([^"]+)"/) || [])[1] || '';
+    const cIdx = (raw.match(/data-cIdx="([^"]+)"/) || [])[1] || '1385';
+    const norm = toNum((raw.match(/<del>([\d,]+)<span>원<\/span><\/del>/) || [])[1] || '');
+    const pct = intOrNull((raw.match(/<p class="c_red">(\d+)%<\/p>/) || [])[1] || '') || (norm > price ? Math.round((1 - price / norm) * 100) : 0);
+    const imgRaw = (raw.match(/data-src="([^"]+)"/) || raw.match(/data-base-img="([^"]+)"/) || [])[1] || '';
+    out.push({
+      id: color ? `${styleM[1]}-${color}` : styleM[1],
+      rank: out.length + 1,
+      brand: '뉴발란스',
+      name,
+      price,
+      originalPrice: norm > price ? norm : null,
+      discountRate: pct,
+      image: imgRaw.startsWith('//') ? `https:${imgRaw}` : imgRaw,
+      url: `https://www.nbkorea.com/product/productDetail.action?styleCode=${styleM[1]}&colCode=${encodeURIComponent(color)}&cIdx=${encodeURIComponent(cIdx)}`,
+      reviewCount: null,
+      rating: null,
+      siteCategory: null,
+    });
+  }
+  return out;
+}
+
+/** 문자열 pos 의 '{' 부터 짝이 맞는 JSON 객체 문자열을 잘라낸다 */
+function extractJsonObject(src, pos) {
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = pos; i < src.length; i++) {
+    const c = src[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === '\\') esc = true;
+      else if (c === '"') inStr = false;
+    } else if (c === '"') inStr = true;
+    else if (c === '{') depth += 1;
+    else if (c === '}') {
+      depth -= 1;
+      if (depth === 0) return src.slice(pos, i + 1);
+    }
+  }
+  return null;
+}
+
+/** 코오롱몰 — /View/Best Next.js RSC flight 안 "bestItems":{...results[]} (100건) */
+export function parseKolonmall(html) {
+  const src = String(html);
+  const re = /"bestItems":\{/g;
+  let m;
+  let best = null;
+  while ((m = re.exec(src))) {
+    const pos = m.index + m[0].length - 1; // '{'
+    const json = extractJsonObject(src, pos);
+    if (!json) continue;
+    try {
+      const obj = JSON.parse(json);
+      if (Array.isArray(obj?.results) && obj.results.length) { best = obj; break; }
+    } catch { /* 다음 블록 시도 */ }
+  }
+  if (!best) return [];
+  return best.results.map((it, i) => {
+    const pr = it?.price || {};
+    const price = toNum(pr.price);
+    const norm = toNum(pr.wishPrice);
+    return {
+      id: String(it.code),
+      rank: i + 1,
+      brand: it.supplierBrandName || '',
+      name: it.name || '',
+      price,
+      originalPrice: norm > price ? norm : null,
+      discountRate: intOrNull(pr.discountRate) || (norm > price ? Math.round((1 - price / norm) * 100) : 0),
+      image: it.representationImage || '',
+      url: `https://www.kolonmall.com/Product/${it.code}`,
+      reviewCount: null,
+      rating: null,
+      siteCategory: [it.stdCategoryLevel1, it.stdCategoryLevel2, it.stdCategoryLevel3].filter(Boolean).join(' ') || null,
+    };
+  }).filter((x) => x.id && x.name && x.price > 0);
+}
+
+/** 폴더 — /shop/shopbrand.html HTML (li.item_list · 페이지당 20건) */
+export function parseFolderstyle(html) {
+  const blocks = String(html).split(/(?=<li class="item_list)/).slice(1);
+  const out = [];
+  for (const raw of blocks) {
+    const end = raw.indexOf('</li>');
+    const b = end >= 0 ? raw.slice(0, end) : raw;
+    const id = (b.match(/[?&]branduid=(\d+)/) || b.match(/data-uid="(\d+)"/) || [])[1];
+    const nameM = b.match(/<p class="prdname">([\s\S]*?)<\/p>/);
+    const priceM = b.match(/<span class="price">([\d,]+)원<\/span>/);
+    if (!id || !nameM || !priceM) continue;
+    const name = stripTags(nameM[1]);
+    const price = toNum(priceM[1]);
+    if (!name || !(price > 0)) continue;
+    const norm = toNum((b.match(/<strike>([\d,]+)원<\/strike>/) || [])[1] || '');
+    const pct = intOrNull((b.match(/<span class="percent">\[?(\d+)%?\]?<\/span>/) || [])[1] || '') || (norm > price ? Math.round((1 - price / norm) * 100) : 0);
+    const imgRaw = (b.match(/<img[^>]*class="MS_prod_img_m"[^>]*src="([^"]+)"/) || b.match(/<img[^>]*src="([^"]+)"/) || [])[1] || '';
+    const image = imgRaw.startsWith('//') ? `https:${imgRaw}` : (imgRaw.startsWith('/') ? `https://www.folderstyle.com${imgRaw}` : imgRaw);
+    out.push({
+      id,
+      rank: intOrNull((b.match(/data-index="(\d+)"/) || [])[1]) || out.length + 1,
+      brand: '',
+      name,
+      price,
+      originalPrice: norm > price ? norm : null,
+      discountRate: pct,
+      image,
+      url: `https://www.folderstyle.com/shop/shopdetail.html?branduid=${id}`,
+      reviewCount: null,
+      rating: null,
+      siteCategory: '신발', // 폴더 랭킹(xcode=013&mcode=001)은 신발 랭킹 — '나이키 코트 비전 로우' 같은 신발이 아우터로 새지 않게
+    });
+  }
+  return out;
+}
+
+/** 옥션 — corners.auction.co.kr/corner/categorybest.aspx HTML (EUC-KR 디코드 후 · li.box_best-item-wrap 200건) */
+export function parseAuction(html) {
+  const blocks = String(html).split(/(?=<li class="[^"]*box_best-item-wrap)/).slice(1);
+  const out = [];
+  for (const raw of blocks) {
+    const end = raw.indexOf('</li>');
+    const b = end >= 0 ? raw.slice(0, end) : raw;
+    const rank = intOrNull((b.match(/<div class="rank">(\d+)<\/div>/) || [])[1]);
+    const id = (b.match(/data-id="([^"]+)"/) || [])[1];
+    const titleM = b.match(/<h4 class="text__item-title"><a[^>]*>([\s\S]*?)<\/a>/);
+    const price = toNum((b.match(/<strong class="text__normal-price">([\d,]+)<\/strong>/) || [])[1] || '');
+    if (!rank || !id || !titleM || !(price > 0)) continue;
+    const name = stripTags(titleM[1]);
+    if (!name) continue;
+    const norm = toNum(stripTags((b.match(/<del class="text__original-price">([\s\S]*?)<\/del>/) || [])[1] || ''));
+    const pct = intOrNull((b.match(/<span class="text__discount-title">(\d+)%<\/span>/) || [])[1] || '') || (norm > price ? Math.round((1 - price / norm) * 100) : 0);
+    const imgRaw = (b.match(/<img[^>]*\bsrc="([^"]+)"/) || [])[1] || '';
+    out.push({
+      id,
+      rank,
+      brand: '',
+      name,
+      price,
+      originalPrice: norm > price ? norm : null,
+      discountRate: pct,
+      image: imgRaw.startsWith('//') ? `https:${imgRaw}` : imgRaw,
+      url: `https://itempage3.auction.co.kr/detailview.aspx?ItemNo=${id}`,
+      reviewCount: null,
+      rating: null,
+      siteCategory: null,
+    });
+  }
+  return out;
+}
+
+/* ───────────── 사이트 정의 (21곳) ───────────── */
+
+const NEW_MALL_CAP = 100; // 신규 7곳은 몰당 상위 100건까지만 — feed.json 경량 유지
 
 async function getText(url, headers = {}, method = 'GET', body = undefined) {
   const res = await fetch(url, {
@@ -513,7 +805,8 @@ async function getText(url, headers = {}, method = 'GET', body = undefined) {
     redirect: 'follow',
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  const text = await res.text();
+  const buf = new Uint8Array(await res.arrayBuffer());
+  const text = decodeBody(buf, res.headers.get('content-type') || '');
   return { status: res.status, text, finalUrl: res.url };
 }
 
@@ -636,6 +929,77 @@ export const SITES = [
       const r = await getText('https://www.halfclub.com/best', { Accept: 'text/html' });
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
       return parseHalfclub(r.text);
+    },
+  },
+  /* ── v1.3.1 신규 7곳 (2026-12-26 실측 통과 · 몰당 최대 100건) ── */
+  {
+    id: 'eql', name: 'EQL', group: '패션',
+    async load() {
+      const r = await getText('https://www.eqlstore.com/display/snbList', { Accept: 'text/html' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseEql(r.text).slice(0, NEW_MALL_CAP);
+    },
+  },
+  {
+    id: 'gsshop', name: 'GS샵', group: '종합',
+    async load() {
+      const r = await getText('https://with.gsshop.com/main/V2/ranking?mseq=W00656', { Accept: 'text/html' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseGsshop(r.text).slice(0, NEW_MALL_CAP);
+    },
+  },
+  {
+    id: 'shinsegae', name: '신세계라이브쇼핑', group: '종합',
+    async load() {
+      const r = await getText('https://m.shinsegaetvshopping.com/category/ranking?viewType=', { Accept: 'text/html' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseShinsegae(r.text).slice(0, NEW_MALL_CAP);
+    },
+  },
+  {
+    id: 'nbkorea', name: '뉴발란스', group: '패션',
+    async load() {
+      const r = await getText('https://www.nbkorea.com/product/featuredList.action?cIdx=1385&cateGrpCode=250100', { Accept: 'text/html' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseNbkorea(r.text).slice(0, NEW_MALL_CAP);
+    },
+  },
+  {
+    id: 'kolonmall', name: '코오롱몰', group: '패션',
+    async load() {
+      const r = await getText('https://www.kolonmall.com/View/Best', { Accept: 'text/html' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseKolonmall(r.text).slice(0, NEW_MALL_CAP);
+    },
+  },
+  {
+    id: 'folderstyle', name: '폴더', group: '패션',
+    async load() {
+      // 폴더는 페이지당 20건 — 5페이지까지 모아 상위 100건
+      const out = [];
+      for (let page = 1; page <= 5; page++) {
+        const r = await getText(`https://www.folderstyle.com/shop/shopbrand.html?type=Y&xcode=013&mcode=001&sort=regdate&page=${page}`, { Accept: 'text/html' });
+        if (r.status !== 200) {
+          if (page === 1) throw new Error(`HTTP ${r.status}`);
+          break;
+        }
+        const items = parseFolderstyle(r.text);
+        if (!items.length) break;
+        const offset = out.length;
+        for (let i = 0; i < items.length; i++) out.push({ ...items[i], rank: offset + i + 1 });
+        if (out.length >= NEW_MALL_CAP || items.length < 20) break;
+        await sleep(DELAY_MS);
+      }
+      return out.slice(0, NEW_MALL_CAP);
+    },
+  },
+  {
+    id: 'auction', name: '옥션', group: '종합',
+    async load() {
+      // 옥션 랭킹 페이지는 EUC-KR(ks_c_5601-1987) — getText 가 content-type 을 보고 디코드한다
+      const r = await getText('https://corners.auction.co.kr/corner/categorybest.aspx', { Accept: 'text/html' });
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return parseAuction(r.text).slice(0, NEW_MALL_CAP);
     },
   },
 ];
@@ -777,7 +1141,7 @@ export async function collect({ only = null, prevFeed = null, log = console.log 
   const failSites = siteReports.length - okSites;
   const feed = {
     app: '오늘의쇼핑',
-    version: '1.3.0',
+    version: '1.3.1',
     generatedAt: kstIso(),
     generatedAtMs: Date.now(),
     prevAt: deltaInfo.prevAt,
@@ -886,7 +1250,7 @@ if (isMain) {
     try { prevFeed = decodeFeed(JSON.parse(fs.readFileSync(out, 'utf8'))); } catch { prevFeed = null; }
   }
 
-  console.log(`오늘의쇼핑 수집 시작 ${kstIso()}${only ? ` (일부: ${only.join(', ')})` : ' (14곳 전부)'}`);
+  console.log(`오늘의쇼핑 수집 시작 ${kstIso()}${only ? ` (일부: ${only.join(', ')})` : ` (${SITES.length}곳 전부)`}`);
   const feed = await collect({ only, prevFeed });
   for (const c of feed.categories) console.log(`  · ${c.label.padEnd(4)} ${c.count}`);
   if (!dry) {
