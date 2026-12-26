@@ -1,7 +1,9 @@
-# 오늘의쇼핑 (오쇼) v1.1 — 14곳 인기 상품 품목별 통합 랭킹
+# 오늘의쇼핑 (오쇼) v1.3 — 14곳 인기 상품 품목별 통합 랭킹
 
 > 저장소: <https://github.com/seongjoocho/oneulshopping> · 웹앱: `app/` (정적 · 빌드 없음) · 수집기: `collector/` (Node 18+ 무의존성)
 > 14개 쇼핑몰의 **공개 인기 랭킹**에서 상품명·가격·순위·원문 링크만 모아, **품목별(패딩·아우터·니트·긴팔·바지·신발·뷰티·리빙·식품) 통합 순위**로 보여 주는 웹 MVP입니다.
+> **v1.3.0 (2026-12-26)**: 정렬 4단에 **`급상승`** 추가(직전 수집 대비 몰 안 순위 상승 폭 · 카드 배지 `▲12`/`NEW`) · 교차 상품 가격 아래 **`최저가 · N몰`** 라벨 · 카드 **롱프레스(380ms) 빠른 비교 트레이**(최대 3개 나란히 · 사진·몰·가격·할인률·바로가기) · **좌우 스와이프 품목 이동**(세로 스크롤 락 · 히어로/칩바 충돌 없음) · 2단 카테고리 시트에서 `기타` 대분류 분리 · 세션 복원(품목·스크롤·트레이) · `?v=130`.
+> **v1.2.x (2026-12-26)**: 히어로 수동 스와이프 캐러셀(3장) · 3:4 사진 카드 그리드 · 하단 독 `카테고리` 2단 시트 · 몰별 가격 비교 시트 · 히어로 1위 상품 그리드 중복 제거.
 > **v1.1.1 (2026-12-25)**: 2차 재검수 잔여 결함 마감 — 발마칸(단독)→아우터, 토륨/세륨→패딩, 후드집업→아우터, 잠옷·파자마→기타, 헤드폰·시계→기타, 패딩·퀼팅 코트 7건→아우터, 같은 몰 색상 접미사(`- 블랙`·`(black)`)·리퍼브 표기 중복 제거(정품 우선), 묶음 상품 종합 점수 -12점 감점, 정렬별 가이드 문구 동적 전환, `feed.json` preload, 첫 화면 24개 eager·정렬 전환 시 상단 카드 즉시 로드, `?v=111`.
 > **v1.1 (2026-12-25)**: 교차 QA 치명·권장 결함 전수 수정 — 품목 분류기 전면 보강(아우터 탭 신설 · 오분류 0건 목표), 중복 제거(같은 URL·같은 몰 옵션), `N곳 인기` 교차 매칭 강화(같은 브랜드+핵심 토큰), 정가 없는 할인율 숨김, 묶음 상품(연합전/기획전/모음전) 할인순 감점, feed.json 508KB→265KB 경량화(열 기반) + 첫 화면 20개 eager·±600px 선로드, 정렬 배지 문구 일치, 설정 소비자 문구, 모바일 헤더 저장함 버튼 정리, 캐시 버스터 v=110.
 
@@ -50,10 +52,11 @@ work/oneulshopping/
 │  ├─ collect.mjs                  14곳 파서 + 수집 실행 (CLI)
 │  ├─ classify.mjs                 품목 자동 분류기
 │  ├─ ranking.mjs                  공정 종합 순위 + 교차 인기 매칭 + 정렬
-│  ├─ parsers.test.mjs             단위 테스트 56개 (node --test)
+│  ├─ parsers.test.mjs             단위 테스트 63개 (node --test)
+│  ├─ backfill.mjs                 v1.3 최초 배포용 rd(급상승 자리 수) 백필 스크립트
 │  └─ fixtures/                    실제 응답을 잘라 만든 테스트 픽스처 (312KB)
-├─ tools/capture_v1.py             Playwright 검증 (v1.0)
-├─ tools/capture_v11.py            Playwright 검증 39항목 + v1.1 스크린샷 8장
+├─ tools/capture_v13.py            Playwright 검증 162항목 + v1.3 스크린샷 (v1.2/v1.2.1 회귀 포함)
+├─ tools/capture_v12.py            Playwright 검증 117항목 + v1.2 스크린샷 (이전 버전)
 ├─ tools/capture_ios_shots.py      iOS App Store 스크린샷 4장 (1179×2556) 캡처 + 합성
 ├─ tools/make_ios_icon.py          iOS 앱 아이콘(1024×1024 RGB) · 스플래시 생성
 └─ README.md
@@ -77,13 +80,14 @@ node collector/collect.mjs --only=musinsa,ssg     # 일부 몰만 갱신 (나머
 node collector/collect.mjs --dry                   # 저장 없이 요약만
 
 # 단위 테스트
-node --test collector/parsers.test.mjs             # 56 tests
+node --test collector/parsers.test.mjs             # 63 tests
+node --test mobile/test/mobile.test.mjs            # 10 tests (모바일 브리지 상성)
 
 # 로컬 화면
 python3 -m http.server 8765 --directory app        # http://127.0.0.1:8765/
 
-# Playwright 검증 + 스크린샷 (v1.1)
-python3 tools/capture_v11.py
+# Playwright 검증 + 스크린샷 (v1.3)
+python3 tools/capture_v13.py
 ```
 
 ## 품목 분류 (`collector/classify.mjs` · v1.1)
@@ -109,26 +113,31 @@ python3 tools/capture_v11.py
 ```
 - **교차 인기 매칭 (v1.1 강화)**: ① 둘 다 브랜드가 있으면 정규화 브랜드가 **반드시 같아야** 한다 ② 숫자 모델 토큰이 양쪽에 있고 공통이 없으면 다른 모델(1174470 vs 1180497) ③ 같은 브랜드는 상품명 토큰 Jaccard ≥ 0.6(2개 이상 공통) 또는 띄어쓰기만 다른 포함 관계 ④ 한쪽 브랜드가 비었으면 이름이 사실상 같을 때만 — `람` vs `8 seconds` 같은 타 브랜드 묶임 차단.
 - **중복 정리 (`dedupeProducts`)**: ① 같은 URL(무신사·무신사 뷰티 교차 포함) ② 같은 몰·같은 브랜드·같은 핵심명+가격(색상 옵션) ③ 같은 몰·같은 브랜드·제목이 완전히 같은 경우(색상별 가격만 다른 ABC마트식) → 몰 안 순위가 가장 높은 1건만 유지.
-- **정렬 3단**: `종합`(score) · `인기순`(몰 안 순위 백분위=pct) · `할인순`(할인율, 단 연합전·기획전·모음전 묶음 상품은 뒤로).
+- **정렬 4단**: `종합`(score) · `인기순`(몰 안 순위 백분위=pct) · `할인순`(할인율, 단 연합전·기획전·모음전 묶음 상품은 뒤로) · `급상승`(직전 수집 대비 몰 안 순위 상승 비율).
 - **정가 없는 할인율 제거**: `originalPrice`가 없으면 `discountRate=0`으로 저장하고 화면에도 표시하지 않는다.
 - **지금 화제** = 여러 곳 동시 인기(2곳+) 또는 할인율 40%+ 또는 (3위 안 && 할인 20%+) · **N곳 인기** = `crossCount ≥ 2`.
 - **히어로 배지 문구**: 종합 `전체/품목 1위` + `종합 XX.X점` · 할인순 `할인 1위` + `N%` + `정가 대비 -XX,XXX원` · 인기순 `인기 1위` · N곳 인기 `교차 1위`.
 - 상단 가이드 1줄: `종합 = 인기 순위 62% + 할인율 18% + 리뷰 10% + 동시 인기 10%`.
 
-## feed.json 구조 (v1.1 · 열 기반 경량 JSON · 265KB)
+## feed.json 구조 (v1.3 · 열 기반 경량 JSON · 약 266KB)
 
 ```jsonc
 {
-  "app": "오늘의쇼핑", "version": "1.1.0",
-  "generatedAt": "2026-12-25T09:31:00+09:00", "generatedAtMs": 1766628720000,
-  "totals": { "products": 992, "sitesTotal": 14, "sitesOk": 14, "sitesFail": 0, "sample": 0 },
+  "app": "오늘의쇼핑", "version": "1.3.0",
+  "generatedAt": "2026-12-26T19:06:05+09:00", "generatedAtMs": 1798273565000,
+  // ↑ 직전 스냅샷 시각 — 급상승(rd)이 '무엇 대비' 인지 표시할 때 쓴다 (없으면 null)
+  "prevAt": 1798272365412,
+  "totals": { "products": 979, "sitesTotal": 14, "sitesOk": 14, "sitesFail": 0, "sample": 0 },
   "categories": [ { "id": "all", "label": "전체", "count": 992 }, { "id": "padding", "label": "패딩", "count": 105 }, { "id": "outer", "label": "아우터", "count": 157 }, ... ],
   "sites": [ { "id": "musinsa", "name": "무신사", "group": "패션", "ok": true, "status": 200, "count": 101, "ms": 545, "error": null, "stale": false, "carried": false, "fetchedAt": "..." } ],
   // 상품 1건 = cols 순서대로 배열 한 줄 (키 이름 반복 제거 · 사용 안 하는 rank/siteTotal/review/rating/crossSites 제거)
-  "cols": ["id","site","brand","name","price","orig","disc","img","url","cat","cross","pct","score","hot","bundle"],
-  "products": [ ["7667506", 0, "코오롱스포츠", "UL 후드 헤비 다운 재킷 ...", 552000, 690000, 20, "https://image.msscdn.net/...", "https://www.musinsa.com/products/7667506", "padding", 1, 1, 78.4, 0, 0], ... ]
+  // v1.3: 맨 끝 rd = 직전 수집 대비 몰 안 순위 상승 자리 수 (+12 = 12자리 상승 · −3 = 하락 · 0 = 그대로 · null = 직전에 없던 신규 진입)
+  "cols": ["id","site","brand","name","price","orig","disc","img","url","cat","cross","pct","score","hot","bundle","rd"],
+  "products": [ ["7667506", 0, "코오롱스포츠", "UL 후드 헤비 다운 재킷 ...", 552000, 690000, 20, "https://image.msscdn.net/...", "https://www.musinsa.com/products/7667506", "padding", 1, 1, 78.4, 0, 0, 12], ... ]
 }
 ```
+- **급상승(`rd`) 계산**: 60분마다 수집할 때 직전 `feed.json` 의 `pct`(몰 안 백분위)로 직전 순위를 역산해 `직전 순위 − 이번 순위`를 `rd` 에 넣는다 (`collector/ranking.mjs` `attachRankDeltas`). 추가 네트워크 요청 0회 · `rd` 열이 없는 구버전 피드도 그대로 읽고(앱은 여러 몰 동시 인기·상위권 기준으로 폴백) 모든 기존 키는 유지된다.
+- **급상승 배지**: `rd ≥ 3` → `▲12`, `rd = null` 이고 자기 몰 10위 안 → `NEW`. **급상승 정렬**은 `rd / (몰 전체 건수 − 1)` 비율이 큰 순(신규는 몰 상위 10위 안일 때만 반영).
 - `site`는 `sites` 배열 인덱스, `id`는 사이트 접두어를 뺀 원본 id → 앱이 `siteId:rawId` 로 복원 (`app.js` `expandFeed`). `collect.mjs`의 `decodeFeed()`로 구버전 객체 배열도 그대로 읽음(`--only` 직전 피드 유지용).
 - `bundle`=연합전·기획전·모음전 등 묶음 상품 표시. `hot`·`bundle`은 1/0.
 
@@ -138,6 +147,10 @@ python3 tools/capture_v11.py
   - ⚠️ Pickle GitHub 연결(GitHub App)은 `workflows` 파일을 쓸 수 없어 이 파일만 저장소 히스토리에서 빠져 있습니다. GitHub 웹에서 파일을 1회 추가하세요: **Add file → Create new file → `.github/workflows/collect.yml`** → 내용은 `downloads/oneulshopping-collect.yml` 그대로 붙여넣기 → Commit.
 - **Vercel**: 저장소를 연결하고 **Root Directory를 `app`** 으로 지정하면 빌드 없이 정적 배포됩니다 (Framework Preset: Other · Build Command 없음).
   - 순서: vercel.com → Add New → Project → `seongjoocho/oneulshopping` Import → Root Directory `app` → Deploy → **라이브 <https://oneulshopping-app.vercel.app/>** (배포됨 · HTTP 200).
+
+## 화면 (v1.3)
+
+- **v1.3 추가**: 정렬 4단(종합·인기순·할인순·급상승 — 좁은 화면에서 정렬 바가 2줄로 정리) · 카드 가격 아래 `최저가 · N몰`(교차 상품만) + `▲N`/`NEW` 급상승 배지 · 카드 **롱프레스(380ms)** → 하단 독 위 **빠른 비교 트레이**(최대 3개 나란히 · 사진 4:5·몰·가격·할인률·바로가기·빼기·비우기) · 피드 **좌우 스와이프**로 품목 이동(`전체 → 패딩 → 아우터 …` · 누르는 동안 피드가 살짝 따라오고 `패딩 →` 알약 · 세로 스크롤/히어로 캐러셀/칩바 스와이프와 충돌 없음) · 카테고리 시트 대분류 `전체·패션·뷰티·라이프·푸드·기타`(패션에서 `기타` 분리) · 새로고침 시 보던 품목·스크롤·트레이 복원(sessionStorage) · `?v=130`.
 
 ## 화면 (v1.1)
 

@@ -379,7 +379,7 @@ def main():
         check("390: 자동 슬라이드 없음(4초 후에도 0)", sl == 0, str(sl))
 
         # 대표 스크린샷 — 최저가·N몰 라벨과 급상승 배지가 보이는 교차 카드를 헤더 아래에 둔다
-        page.evaluate("""() => { const el = document.querySelector('.card .card-low')?.closest('.card') || document.querySelector('.card'); window.scrollTo(0, Math.max(0, window.scrollY + el.getBoundingClientRect().top - 252)); }""")
+        page.evaluate("""() => { const rb = document.querySelector('.card .rise-badge'); const el = rb ? rb : (document.querySelector('.card .card-low')?.closest('.card') || document.querySelector('.card')); window.scrollTo(0, Math.max(0, window.scrollY + el.getBoundingClientRect().top - 236)); }""")
         page.wait_for_timeout(1900)  # ↓ 플로팅 버튼 자동 숨김 뒤 깔끔한 캡처
         page.screenshot(path=os.path.join(OUT_DIR, "oneulshopping_v13_light_390.png"))
         page.evaluate("window.scrollTo(0, 0)")
