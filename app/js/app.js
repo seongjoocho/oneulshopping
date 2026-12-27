@@ -1,4 +1,4 @@
-// 오늘의쇼핑(오쇼) v1.5.1 — 프론트엔드 (무의존성 ES 모듈)
+// 오늘의쇼핑(오쇼) v1.5.2 — 프론트엔드 (무의존성 ES 모듈)
 // 데이터: 배포본은 GitHub feed 브랜치의 최신 app/data/feed.json(GitHub raw)과 main 브랜치 raw 를 함께 받아 generatedAt 이 더 최신인 쪽을 쓴다 — 둘 다 실패하면 ./data/feed.json 폴백 (수집기가 60분마다 갱신)
 // v1.2: 히어로 수동 스와이프 캐러셀(3장) · 3:4 사진 카드 그리드 · 2단 카테고리 시트
 // v1.2.1: 히어로 1번 슬라이드 상품은 그리드에서 제외(2위부터) · 1개뿐이면 1위 그대로
@@ -11,8 +11,9 @@
 // v1.5.0: 2단 카테고리 확장(대분류 7개 → 소분류 → 아우터 세부유형) · 기존 name·brand·cat 만으로 클라이언트 분류(수집기/백엔드 변경 0)
 //         · 브랜드 필터(브랜드 > 가로 칩 ≥5건 상위 40개 + 검색 바텀시트 전체 브랜드 복수선택) · 딥링크 ?brand= · 3건 미만 분류는 자동 숨김 · ?v=150
 // v1.5.1: 대량 상품(3,000~5,000건) 성능 보호 — 브랜드 검색 시트 200개씩 더 보기(검색 시 200개부터) · 피드 원격 fetch 타임아웃 6초 · ?v=151
+// v1.5.2: QA 3건 — 하단 독 큰 글씨(1.5~2배) 대응(clamp·flex·≥1.8배 아이콘 전용 html.font-x2) · 테마 전환 시 color-scheme 명시 · 와이드 화면 시트 최대 680px 중앙 · ?v=152
 
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.5.2';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -210,10 +211,30 @@ function applyTheme() {
   const pref = state.themePref;
   const resolved = pref === 'system' ? (mq.matches ? 'dark' : 'light') : pref;
   document.documentElement.dataset.theme = resolved;
+  // v1.5.2 — 앱 다크에서 상단 상태줄·인셋·스크롤바까지 다크로 칠해지도록 color-scheme 명시 (OS 라이트 + 앱 다크에서 흰 바가 묻히는 문제)
+  document.documentElement.style.colorScheme = resolved;
   const meta = $('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0B0E16' : '#F5F5F7');
 }
 mq.addEventListener && mq.addEventListener('change', () => { if (state.themePref === 'system') applyTheme(); });
+
+/* v1.5.2 — 시스템 글자 1.8배 이상 확대 감지 → html.font-x2 (하단 독 라벨을 시각적으로 숨기고 아이콘만 · aria-label 유지)
+   루트 font-size(15px) 대비 1rem 글자의 실제 렌더 높이를 잰다 — Android WebView 글자 확대(textZoom)와 루트 글자 확대 모두 잡는다. */
+function detectFontScale() {
+  const html = document.documentElement;
+  if (!document.body) return;
+  let probe = document.getElementById('fsProbe');
+  if (!probe) {
+    probe = document.createElement('span');
+    probe.id = 'fsProbe';
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText = 'position:fixed;left:-9999px;top:0;visibility:hidden;pointer-events:none;display:inline-block;padding:0;margin:0;border:0;font-size:1rem;line-height:1;white-space:nowrap;';
+    probe.textContent = '가Ag';
+    document.body.appendChild(probe);
+  }
+  const ratio = probe.getBoundingClientRect().height / 15; // 루트 글자 기준 15px
+  html.classList.toggle('font-x2', ratio >= 1.8);
+}
 
 /* ───────────── 데이터 ───────────── */
 
@@ -2301,6 +2322,10 @@ function boot() {
   if (!Array.isArray(state.recent)) state.recent = [];
   if (!Array.isArray(state.malls)) state.malls = [];
   applyTheme();
+  detectFontScale();
+  window.addEventListener('resize', detectFontScale, { passive: true });
+  window.addEventListener('orientationchange', detectFontScale, { passive: true });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', detectFontScale, { passive: true });
   syncChips();
   bindEvents();
 

@@ -146,7 +146,14 @@ function syncSystemBars() {
   if (!Capacitor.isNativePlatform()) return;
   const dark = root.dataset.theme === 'dark';
   // SystemBarsStyle.Dark = 어두운 배경 위 밝은 아이콘, Light = 밝은 배경 위 어두운 아이콘
-  SystemBars.setStyle({ style: dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light }).catch(() => {});
+  const style = dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light;
+  const apply = () => SystemBars.setStyle({ style }).catch(() => {});
+  apply();
+  // 1.1.0 — 설정의 초기 style(LIGHT) 이 늦게 적용되거나 테마 전환 직후 레이아웃이 한 프레임 늦을 수 있어
+  // 다음 프레임 + 잠시 뒤 한 번 더 맞춘다 (OS 라이트 + 앱 다크에서 상태줄이 묻히지 않게)
+  requestAnimationFrame(apply);
+  clearTimeout(syncSystemBars._t);
+  syncSystemBars._t = setTimeout(apply, 240);
 }
 
 /* Android 뒤로가기: 다른 탭 → 랭킹 탭 → 앱 내리기 (iOS 에서는 쓰이지 않음) */
@@ -170,7 +177,8 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!Capacitor.isNativePlatform()) return;
 
   syncSystemBars();
-  new MutationObserver(syncSystemBars).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+  new MutationObserver(syncSystemBars).observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-theme-mode'] });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncSystemBars(); });
   if (platform === 'android') App.addListener('backButton', handleBack);
 
   const adIds = CONFIG.ads[platform];
