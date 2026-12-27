@@ -1,4 +1,4 @@
-// 오늘의쇼핑(오쇼) v1.5.2 — 프론트엔드 (무의존성 ES 모듈)
+// 오늘의쇼핑(오쇼) v1.6.0 — 프론트엔드 (무의존성 ES 모듈)
 // 데이터: 배포본은 GitHub feed 브랜치의 최신 app/data/feed.json(GitHub raw)과 main 브랜치 raw 를 함께 받아 generatedAt 이 더 최신인 쪽을 쓴다 — 둘 다 실패하면 ./data/feed.json 폴백 (수집기가 60분마다 갱신)
 // v1.2: 히어로 수동 스와이프 캐러셀(3장) · 3:4 사진 카드 그리드 · 2단 카테고리 시트
 // v1.2.1: 히어로 1번 슬라이드 상품은 그리드에서 제외(2위부터) · 1개뿐이면 1위 그대로
@@ -12,8 +12,9 @@
 //         · 브랜드 필터(브랜드 > 가로 칩 ≥5건 상위 40개 + 검색 바텀시트 전체 브랜드 복수선택) · 딥링크 ?brand= · 3건 미만 분류는 자동 숨김 · ?v=150
 // v1.5.1: 대량 상품(3,000~5,000건) 성능 보호 — 브랜드 검색 시트 200개씩 더 보기(검색 시 200개부터) · 피드 원격 fetch 타임아웃 6초 · ?v=151
 // v1.5.2: QA 3건 — 하단 독 큰 글씨(1.5~2배) 대응(clamp·flex·≥1.8배 아이콘 전용 html.font-x2) · 테마 전환 시 color-scheme 명시 · 와이드 화면 시트 최대 680px 중앙 · ?v=152
+// v1.6.0: 손맛 패치 10선 — 시트 드래그·닫힘 애니 · press 90ms/hover 격리 · iOS 스크롤 잠금·검색 16px · 카드 진입 다이어트·탭 슬라이드 · PTR · 스크롤 연동 크롬(--sy·hd-collapsed·dock.is-down) · 오프라인 배너·캐시 선렌더 · 햅틱/뒤로가기 훅 · ?v=160
 
-const APP_VERSION = '1.5.2';
+const APP_VERSION = '1.6.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -71,7 +72,7 @@ const LONG_PRESS_MS = 380;
 const LONG_PRESS_MOVE = 8;
 const SWIPE_TRIGGER = 56;
 const SWIPE_VELOCITY = 0.45;
-const LS = { saved: 'osho.saved.v1', recent: 'osho.recent.v1', theme: 'osho.theme.v1', sort: 'osho.sort.v1', malls: 'osho.malls.v1' };
+const LS = { saved: 'osho.saved.v1', recent: 'osho.recent.v1', theme: 'osho.theme.v1', sort: 'osho.sort.v1', malls: 'osho.malls.v1', feedCache: 'osho.feed.cache.v1' };
 const SS = { sess: 'osho.sess.v1' };
 
 const state = {
@@ -110,6 +111,17 @@ let siteTotalById = new Map();     // 몰 id → 몰 전체 건수 (급상승 �
 let press = null;                  // 롱프레스 추적
 let suppressClickUntil = 0;        // 롱프레스 직후의 클릭(링크 열림/비교 시트) 차단
 let swipe = null;                  // 좌우 스와이프 추적
+let ptrActive = false;             // v1.6.0 — 당겨서 새로고침이 피드 transform을 소유 중
+let viewAnimLockUntil = 0;         // v1.6.0 — 탭 방향 슬라이드 중 연타 잠금
+let bodyLocked = false;            // v1.6.0 — 시트 열림 중 body 고정 스크롤 잠금
+let sheetScrollY = 0;              // 잠금 직전 scrollY (닫힘 후 즉시 복원)
+let offlineFromNative = false;     // 앱 브리지의 오프라인 신호
+let offlineFromFetch = false;      // 웹 원격 피드 실패 신호
+let lastChromeY = 0;               // 스크롤 연동 크롬(--sy·hd-collapsed·dock.is-down)
+let chromeDown = 0;
+let chromeUp = 0;
+let scrollRaf = 0;
+const CARD_STAGGER_MAX = 8;        // v1.6.0 — 첫 8장만 24ms 스태거(cardIn 0.2s), 나머지는 즉시
 
 /* ───────────── 저장소 ───────────── */
 
@@ -127,6 +139,26 @@ function lsSet(key, value) {
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const won = (n) => `${Number(n || 0).toLocaleString('ko-KR')}원`;
+
+/** v1.6.0 — 모션 최소화 설정이면 JS 드래그·슬라이드·햅틱도 쉰다 */
+function reducedMotion() {
+  try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch { return false; }
+}
+
+/** v1.6.0 — 햅틱 브리지(window.__appHaptic) 우선 · 웹은 navigator.vibrate 폴백 · 35ms 쓰로틀은 브리지/여기서 공유 */
+let lastWebHapticAt = -Infinity;
+function haptic(kind = 'impact') {
+  try {
+    if (typeof window.__appHaptic === 'function') { window.__appHaptic(kind); return; }
+    if (reducedMotion()) return;
+    const fn = navigator.vibrate;
+    if (typeof fn !== 'function') return;
+    const now = performance.now();
+    if (now >= lastWebHapticAt && now - lastWebHapticAt < 35) return;
+    lastWebHapticAt = now;
+    fn.call(navigator, kind === 'success' ? [12, 30, 16] : kind === 'selection' ? 8 : 10);
+  } catch { /* 미지원 환경 무시 */ }
+}
 
 function kstHM(ms) {
   const d = new Date(Number(ms) + 9 * 3600 * 1000);
@@ -582,17 +614,34 @@ async function fetchFeed() {
         ? { data: r.value, branch: i === 0 ? 'feed' : 'main' } : null))
       .filter(Boolean);
     if (ok.length) {
+      offlineFromFetch = false;
+      updateOfflineBanner();
       ok.sort((a, b) => feedTimeMs(b.data) - feedTimeMs(a.data));   // 최신 피드 우선 (같으면 feed)
       return { data: ok[0].data, source: 'remote', branch: ok[0].branch };
     }
+    offlineFromFetch = true;   // v1.6.0 — 원격 모두 실패 → 오프라인 배너
+    updateOfflineBanner();
   }
   return { data: await fetchFeedJson(FEED_URL_LOCAL), source: 'local', branch: 'local' };
 }
 
-async function loadFeed(silent = false) {
-  const { data, source, branch } = await fetchFeed();
-  document.documentElement.dataset.feedSource = source;   // 'remote' | 'local' (QA·디버그용)
-  document.documentElement.dataset.feedBranch = branch;   // 'feed' | 'main' | 'local'
+const isFeedData = (d) => !!d && Array.isArray(d.products) && d.products.length > 0;
+
+/** v1.6.0 — 콜드스타트 선렌더: 앱 캐시/번들(native 스냅샷) → 웹 캐시 → 로컬 번들 순으로 즉시 돌려준다 */
+async function preloadFeedSnapshot() {
+  if (typeof window.__appFeedSnapshot === 'function') {
+    try { const snap = await window.__appFeedSnapshot(); if (isFeedData(snap)) return snap; } catch { /* 무시 */ }
+  }
+  if (isNativeApp()) return null;   // 앱에서 로컬 경로는 native fetch 가로채기로 원격을 기다리므로 스냅샷이 없으면 바로 원격으로
+  const cached = lsGet(LS.feedCache, null);
+  if (isFeedData(cached)) return cached;
+  try { const local = await fetchFeedJson(FEED_URL_LOCAL); return isFeedData(local) ? local : null; } catch { return null; }
+}
+
+function applyFeedData(data, source = 'local', branch = 'local') {
+  if (!isFeedData(data)) throw new Error('데이터 형식 오류');
+  document.documentElement.dataset.feedSource = source;   // 'remote' | 'local' | 'cache' (QA·디버그용)
+  document.documentElement.dataset.feedBranch = branch;   // 'feed' | 'main' | 'local' | 'cache'
   feed = expandFeed(data);
   productIndex = new Map(feed.products.map((p) => [p.id, p]));
   siteTotalById = new Map((feed.sites || []).map((s) => [s.id, Number(s.count) || 0]));
@@ -602,12 +651,47 @@ async function loadFeed(silent = false) {
   // 저장함·최근 본 상품·빠른 비교 트레이 중 사라진 상품 정리
   state.saved = state.saved.filter((id) => productIndex.has(id));
   state.recent = state.recent.filter((id) => productIndex.has(id));
-  const trayBefore = state.tray.length;
   state.tray = state.tray.filter((id) => productIndex.has(id));
   lsSet(LS.saved, state.saved);
   lsSet(LS.recent, state.recent);
+}
+
+async function loadFeed(silent = false) {
+  const { data, source, branch } = await fetchFeed();
+  const trayBefore = state.tray.length;
+  applyFeedData(data, source, branch);
+  if (!isNativeApp()) lsSet(LS.feedCache, data);   // v1.6.0 — 다음 콜드스타트 선렌더용 (앱은 native 캐시가 따로 있음)
   if (!silent || trayBefore !== state.tray.length) renderTray();
   if (!silent) render();
+}
+
+let refreshing = false;
+/** v1.6.0 — 새로고침 버튼과 당겨서 새로고침이 공유 (동시 실행 잠금) */
+async function refreshFeed() {
+  if (refreshing) return false;
+  refreshing = true;
+  try {
+    await loadFeed(true);
+    renderChips();
+    render();
+    haptic('success');
+    toast('최신 목록으로 불러왔어요');
+    return true;
+  } catch {
+    haptic('warning');
+    toast('불러오지 못했어요 · 잠시 뒤 다시');
+    return false;
+  } finally {
+    refreshing = false;
+  }
+}
+
+/* v1.6.0 — 오프라인 배너 (navigator.onLine === false 또는 네이티브/원격 실패 신호) */
+function updateOfflineBanner() {
+  const banner = $('#offlineBanner');
+  if (!banner) return;
+  const offline = (typeof navigator !== 'undefined' && navigator.onLine === false) || offlineFromNative || offlineFromFetch;
+  banner.hidden = !offline;
 }
 
 /* ───────────── 카테고리 (대분류 → 소분류 → 아우터 세부유형) ───────────── */
@@ -986,6 +1070,20 @@ function cardEl(p, n, eager = false) {
   return el;
 }
 
+/* v1.6.0 — 카드 진입 애니 다이어트: 첫 8장만 24ms 스태거(cardIn 0.2s), 나머지는 애니메이션 없음 */
+function markCardEnter(card, i) {
+  card.classList.remove('card-in');
+  card.style.removeProperty('--ci');
+  card.style.animationName = '';
+  if (i < CARD_STAGGER_MAX) {
+    card.style.animationName = 'none';
+    void card.offsetWidth;
+    card.style.animationName = '';
+    card.style.setProperty('--ci', String(i));
+    card.classList.add('card-in');
+  }
+}
+
 function feedTitle() {
   const label = activeLabel();
   const isAll = state.macro === 'all';
@@ -1046,7 +1144,11 @@ function renderFeed() {
   const listEl = $('#list', feedEl);
   const frag = document.createDocumentFragment();
   // 첫 화면 그리드 24개는 loading="eager"로 즉시 로드
-  for (let i = 0; i < shown.length; i++) frag.appendChild(cardEl(shown[i], rankBase + i, i < EAGER_COUNT));
+  for (let i = 0; i < shown.length; i++) {
+    const card = cardEl(shown[i], rankBase + i, i < EAGER_COUNT);
+    markCardEnter(card, i);
+    frag.appendChild(card);
+  }
   listEl.appendChild(frag);
   wireHeroCarousel(feedEl);
 }
@@ -1079,7 +1181,7 @@ function renderSaved() {
   if (list.length) {
     const listEl = $('#savedList', feedEl);
     const frag = document.createDocumentFragment();
-    list.forEach((p, i) => frag.appendChild(cardEl(p, i + 1, i < 12)));
+    list.forEach((p, i) => { const card = cardEl(p, i + 1, i < 12); markCardEnter(card, i); frag.appendChild(card); });
     listEl.appendChild(frag);
   }
 }
@@ -1309,6 +1411,159 @@ function renderChips() {
   syncChips();
 }
 
+/* ───────────── v1.6.0 시트 공통 — iOS 배경 스크롤 완전 잠금 · 닫힘 애니 · 드래그 ───────────── */
+
+const SHEET_IDS = ['brandSheet', 'catSheet', 'mallSheet', 'cmpSheet'];
+const sheetElById = (id) => document.getElementById(id);
+const isSheetOpen = (bd) => !!bd && !bd.hidden && !bd.classList.contains('is-closing');
+const isSheetVisible = (bd) => !!bd && !bd.hidden;
+const anySheetVisible = () => SHEET_IDS.some((id) => isSheetVisible(sheetElById(id)));
+
+function lockBodyScroll() {
+  if (bodyLocked) return;
+  sheetScrollY = Math.max(0, window.scrollY || 0);
+  document.documentElement.style.scrollBehavior = 'auto';
+  document.body.style.top = `-${sheetScrollY}px`;
+  document.body.classList.add('sheet-open');
+  bodyLocked = true;
+}
+
+function unlockBodyScroll() {
+  if (!bodyLocked || anySheetVisible()) return;
+  const y = sheetScrollY;
+  document.documentElement.style.scrollBehavior = 'auto';
+  document.body.classList.remove('sheet-open');
+  document.body.style.top = '';
+  window.scrollTo(0, y);
+  bodyLocked = false;
+  requestAnimationFrame(() => { document.documentElement.style.scrollBehavior = ''; });
+}
+
+function openSheetBackdrop(bd, focusTarget) {
+  if (!bd) return;
+  clearTimeout(bd._closeTimer);
+  bd._closeTimer = 0;
+  const wasClosing = bd.classList.contains('is-closing');
+  bd.classList.remove('is-closing');
+  const sheet = bd.querySelector('.sheet');
+  if (sheet) {
+    clearTimeout(sheet._dragBackTimer);
+    sheet.classList.remove('is-dragging');
+    sheet.style.transition = '';
+    sheet.style.transform = '';
+  }
+  const wasHidden = bd.hidden;
+  bd.hidden = false;
+  lockBodyScroll();
+  if (!wasHidden && wasClosing && sheet) {   // 닫힘 중 재오픈 → 열림 애니 다시 재생
+    sheet.style.animation = 'none';
+    void sheet.offsetWidth;
+    sheet.style.animation = '';
+  }
+  if (focusTarget) requestAnimationFrame(() => { try { focusTarget.focus({ preventScroll: true }); } catch { /* 무시 */ } });
+}
+
+/** 닫힘: 현재 위치(드래그 중이면 그 위치)에서 translateY(100%) 로 260ms 내려가고 hidden → body 잠금 해제 */
+function closeSheetBackdrop(bd, onClosed) {
+  if (!bd || bd.hidden || bd.classList.contains('is-closing')) return;
+  const sheet = bd.querySelector('.sheet');
+  const dur = reducedMotion() ? 20 : 260;
+  bd.classList.add('is-closing');
+  if (sheet) {
+    sheet.classList.remove('is-dragging');
+    clearTimeout(sheet._dragBackTimer);
+    sheet.style.transition = `transform ${dur}ms cubic-bezier(0.4, 0, 1, 1)`;
+    sheet.style.transform = 'translateY(100%)';
+  }
+  clearTimeout(bd._closeTimer);
+  bd._closeTimer = setTimeout(() => {
+    bd._closeTimer = 0;
+    if (!bd.classList.contains('is-closing')) return;   // 닫힘 중 다시 열렸음
+    bd.hidden = true;
+    bd.classList.remove('is-closing');
+    if (sheet) { sheet.style.transition = ''; sheet.style.transform = ''; }
+    if (typeof onClosed === 'function') onClosed();
+    unlockBodyScroll();
+  }, dur);
+}
+
+/* v1.6.0 — 손잡이를 아래로 끌어 닫기: 1:1 추적 · 위로 밀면 0.22 고무줄 · 속도 0.5px/ms 또는 높이 22%면 닫힘, 아니면 360ms 스프링 복귀 */
+function bindSheetDrag() {
+  const CLOSE_VEL = 0.5;
+  const CLOSE_RATIO = 0.22;
+  const RUBBER_UP = 0.22;
+  const STALE_MS = 120;
+  const sheets = [
+    { backdrop: $('#brandSheet'), isOpen: () => isSheetOpen($('#brandSheet')), close: closeBrandSheet },
+    { backdrop: $('#catSheet'), isOpen: () => isSheetOpen($('#catSheet')), close: closeCatSheet },
+    { backdrop: $('#mallSheet'), isOpen: () => isSheetOpen($('#mallSheet')), close: closeMallSheet },
+    { backdrop: $('#cmpSheet'), isOpen: () => isSheetOpen($('#cmpSheet')), close: closeCompareSheet },
+  ];
+  for (const { backdrop, isOpen, close } of sheets) {
+    if (!backdrop) continue;
+    const sheet = backdrop.querySelector('.sheet');
+    if (!sheet) continue;
+    let drag = null;
+
+    sheet.addEventListener('pointerdown', (e) => {
+      if (!isOpen() || drag) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target || !target.closest('.sheet-grab')) return;   // 손잡이에서만 드래그 (내부 스크롤과 충돌 0)
+      // 내부 스크롤 컨테이너가 최상단일 때만 허용
+      let node = target;
+      while (node && node !== sheet) {
+        if (node.scrollHeight > node.clientHeight + 1 && node.scrollTop > 0) return;
+        node = node.parentElement;
+      }
+      if (sheet.scrollTop > 0) return;
+      if (e.cancelable) e.preventDefault();
+      drag = { id: e.pointerId, startY: e.clientY, lastY: e.clientY, lastT: performance.now(), dy: 0, vy: 0 };
+      clearTimeout(sheet._dragBackTimer);
+      sheet.style.transition = '';
+      sheet.style.transform = '';
+      sheet.classList.add('is-dragging');
+      try { sheet.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
+    });
+
+    sheet.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const now = performance.now();
+      const y = e.clientY;
+      const raw = y - drag.startY;
+      drag.dy = raw >= 0 ? raw : raw * RUBBER_UP;
+      const dt = Math.max(1, now - drag.lastT);
+      drag.vy = (y - drag.lastY) / dt;
+      drag.lastY = y;
+      drag.lastT = now;
+      sheet.style.transform = `translateY(${drag.dy.toFixed(1)}px)`;
+    });
+
+    const finish = (e) => {
+      if (!drag || (e && e.pointerId !== drag.id)) return;
+      const d = drag;
+      drag = null;
+      sheet.classList.remove('is-dragging');
+      try { sheet.releasePointerCapture(d.id); } catch { /* 무시 */ }
+      const vy = performance.now() - d.lastT > STALE_MS ? 0 : d.vy;
+      const shouldClose = vy > CLOSE_VEL || d.dy > Math.max(90, sheet.offsetHeight * CLOSE_RATIO);
+      if (shouldClose) {
+        close();   // closeSheetBackdrop 이 현재 transform 에서 translateY(100%) 로 이어서 내린다
+      } else {
+        sheet.style.transition = `transform ${reducedMotion() ? 20 : 360}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+        sheet.style.transform = 'translateY(0px)';
+        clearTimeout(sheet._dragBackTimer);
+        sheet._dragBackTimer = setTimeout(() => {
+          sheet.style.transition = '';
+          sheet.style.transform = '';
+        }, reducedMotion() ? 30 : 380);
+      }
+    };
+    sheet.addEventListener('pointerup', finish);
+    sheet.addEventListener('pointercancel', finish);
+    sheet.addEventListener('dragstart', (e) => { if (drag) e.preventDefault(); });
+  }
+}
+
 /* ───────────── v1.5.0 브랜드 검색 시트 (전체 브랜드 · 검색 · 복수선택) ───────────── */
 
 function openBrandSheet() {
@@ -1317,15 +1572,15 @@ function openBrandSheet() {
   brandSheetLimit = BRAND_SHEET_PAGE;
   $('#brandSearch').value = '';
   renderBrandSheet();
-  $('#brandSheet').hidden = false;
-  document.body.classList.add('sheet-open');
-  $('#brandSheetClose').focus();
+  haptic('selection');
+  openSheetBackdrop($('#brandSheet'), $('#brandSheetClose'));
 }
 function closeBrandSheet() {
-  if ($('#brandSheet').hidden) return;
-  $('#brandSheet').hidden = true;
+  const bd = $('#brandSheet');
+  if (!bd || bd.hidden || bd.classList.contains('is-closing')) return;
+  haptic('selection');
   brandDraft = null;
-  document.body.classList.remove('sheet-open');
+  closeSheetBackdrop(bd);
 }
 // v1.5.1: 고유 브랜드가 1,000개+여도 처음에는 BRAND_SHEET_PAGE(200)개만 그리고 나머지는 '더 보기' 또는 검색으로
 function brandSheetListHtml(counts) {
@@ -1367,6 +1622,7 @@ function renderBrandSheet() {
 
 function toggleBrandKey(key) {
   if (!brandIndex.has(key)) return;
+  haptic('selection');
   const i = state.brands.indexOf(key);
   if (i >= 0) state.brands.splice(i, 1); else state.brands.push(key);
   state.limit = PAGE;
@@ -1450,15 +1706,15 @@ function openCatSheet() {
   if (!feed) return;
   catSheetMacro = state.macro === 'all' ? 'all' : state.macro;
   renderCatSheet();
-  $('#catSheet').hidden = false;
-  document.body.classList.add('sheet-open');
+  haptic('selection');
+  openSheetBackdrop($('#catSheet'), $('#catSheetClose'));
   syncViewChrome();
-  $('#catSheetClose').focus();
 }
 function closeCatSheet() {
-  if ($('#catSheet').hidden) return;
-  $('#catSheet').hidden = true;
-  document.body.classList.remove('sheet-open');
+  const bd = $('#catSheet');
+  if (!bd || bd.hidden || bd.classList.contains('is-closing')) return;
+  haptic('selection');
+  closeSheetBackdrop(bd);
   syncViewChrome();
 }
 
@@ -1468,6 +1724,7 @@ function applySelection(macro, sub = '', type = '', { scroll = true } = {}) {
   if (macro === 'all' || !(SUB_ORDER[macro] || []).includes(sub)) sub = '';
   if (!(macro === 'apparel' && sub === 'outer' && TYPE_LABEL[type])) type = '';
   const changed = state.macro !== macro || state.sub !== sub || state.type !== type;
+  if (changed) haptic('selection');
   state.macro = macro; state.sub = sub; state.type = type;
   state.limit = PAGE;
   const moved = state.view !== 'rank';
@@ -1483,6 +1740,7 @@ function applySelection(macro, sub = '', type = '', { scroll = true } = {}) {
 }
 
 function resetAllFilters() {
+  haptic('impact');
   state.macro = 'all'; state.sub = ''; state.type = ''; state.brands = [];
   state.malls = []; state.hot = false; state.cross = false;
   lsSet(LS.malls, state.malls);
@@ -1497,7 +1755,7 @@ function resetAllFilters() {
 const TAB_INDEX = { rank: 0, category: 1, saved: 2, settings: 3 };
 
 function syncViewChrome() {
-  const sheetOpen = !$('#catSheet').hidden;
+  const sheetOpen = isSheetOpen($('#catSheet'));
   const activeTab = sheetOpen ? 'category' : state.view;
   $$('#tabbar .tab').forEach((t) => {
     const on = t.dataset.tab === activeTab;
@@ -1519,6 +1777,7 @@ function syncViewChrome() {
 
 function setView(view) {
   const changed = state.view !== view;
+  const prevView = state.view;
   state.view = view;
   // 다른 탭으로 옮기면 이전 탭의 필터(카테고리·브랜드·쇼핑몰·화제·N곳)가 남아 있지 않게 초기화하고 알린다
   if (changed && hasActiveFilters()) {
@@ -1532,6 +1791,29 @@ function setView(view) {
   saveSession();
   window.scrollTo({ top: 0, behavior: 'auto' });
   render();
+  if (changed) {
+    haptic('selection');
+    const prevIdx = TAB_INDEX[prevView] ?? 0;
+    const nextIdx = TAB_INDEX[view] ?? 0;
+    if (prevIdx !== nextIdx) {
+      animateFeedSlide(nextIdx > prevIdx ? 1 : -1);
+      viewAnimLockUntil = Date.now() + 280;   // v1.6.0 — 방향 슬라이드 중 연타 잠금
+    }
+  }
+}
+
+/* v1.6.0 — 탭 전환 방향 슬라이드 (오탑 0.26s 패턴 · 연타 잠금 · reduced-motion 존중) */
+function animateFeedSlide(dir) {
+  const feedEl = $('#feed');
+  if (!feedEl || reducedMotion()) return;
+  feedEl.classList.remove('slide-next', 'slide-prev', 'is-swap', 'is-snap');
+  feedEl.style.transition = '';
+  feedEl.style.transform = '';
+  feedEl.style.opacity = '';
+  void feedEl.offsetWidth;
+  feedEl.classList.add(dir > 0 ? 'slide-next' : 'slide-prev');
+  clearTimeout(animateFeedSlide._t);
+  animateFeedSlide._t = setTimeout(() => feedEl.classList.remove('slide-next', 'slide-prev'), 300);
 }
 
 function render() {
@@ -1570,6 +1852,7 @@ function updateSaveButtons(id) {
 }
 
 function toggleSave(id) {
+  haptic('success');
   const i = state.saved.indexOf(id);
   if (i >= 0) { state.saved.splice(i, 1); toast('저장을 취소했어요'); }
   else { state.saved.unshift(id); toast('저장했어요 · 저장함에서 다시 볼 수 있어요'); }
@@ -1628,14 +1911,14 @@ function renderMallSheet() {
 
 function openMallSheet() {
   renderMallSheet();
-  const bd = $('#mallSheet');
-  bd.hidden = false;
-  document.body.classList.add('sheet-open');
-  $('#mallSheetClose').focus();
+  haptic('selection');
+  openSheetBackdrop($('#mallSheet'), $('#mallSheetClose'));
 }
 function closeMallSheet() {
-  $('#mallSheet').hidden = true;
-  document.body.classList.remove('sheet-open');
+  const bd = $('#mallSheet');
+  if (!bd || bd.hidden || bd.classList.contains('is-closing')) return;
+  haptic('selection');
+  closeSheetBackdrop(bd);
 }
 
 /* ───────────── 몰별 가격 비교 시트 ───────────── */
@@ -1687,17 +1970,39 @@ function openCompareSheet(id) {
   const offers = offersByProduct.get(id);
   if (!offers || offers.length < 2) return false;
   renderCompareSheet(id);
-  const bd = $('#cmpSheet');
-  bd.hidden = false;
-  document.body.classList.add('sheet-open');
-  $('#cmpSheetClose').focus();
+  haptic('impact');
+  openSheetBackdrop($('#cmpSheet'), $('#cmpSheetClose'));
   return true;
 }
 function closeCompareSheet() {
-  if ($('#cmpSheet').hidden) return;
-  $('#cmpSheet').hidden = true;
-  document.body.classList.remove('sheet-open');
+  const bd = $('#cmpSheet');
+  if (!bd || bd.hidden || bd.classList.contains('is-closing')) return;
+  haptic('selection');
+  closeSheetBackdrop(bd);
 }
+
+/* v1.6.0 — Android 뒤로가기 스택: 열린 시트 → 비교 트레이 → 활성 필터 → 홈(랭킹) 탭. 처리했으면 true */
+function closeTopSheet() {
+  const steps = [
+    ['cmpSheet', closeCompareSheet],
+    ['catSheet', closeCatSheet],
+    ['brandSheet', closeBrandSheet],
+    ['mallSheet', closeMallSheet],
+  ];
+  for (const [id, close] of steps) {
+    const bd = sheetElById(id);
+    if (isSheetVisible(bd)) { close(); return true; }   // 닫힘 애니 중이어도 true — 앱을 내리지 않는다
+  }
+  return false;
+}
+
+window.__appBack = function appBack() {
+  if (closeTopSheet()) return true;
+  if (state.tray.length || !$('#tray').hidden) { clearTray(); return true; }
+  if (hasActiveFilters()) { resetAllFilters(); return true; }
+  if (state.view !== 'rank') { setView('rank'); return true; }
+  return false;
+};
 
 /* ───────────── 빠른 비교 트레이 (롱프레스) ───────────── */
 
@@ -1751,6 +2056,7 @@ function toggleTray(id) {
 
 function clearTray() {
   if (!state.tray.length && $('#tray').hidden) return;
+  haptic('selection');
   state.tray = [];
   renderTray();
 }
@@ -1770,7 +2076,7 @@ function firePress() {
   press = null;
   if (el) el.classList.remove('is-pressing');
   suppressClickUntil = Date.now() + 700; // 이번 탭은 링크·비교 시트로 넘어가지 않게
-  try { if (navigator.vibrate) navigator.vibrate(12); } catch { /* 미지원 무시 */ }
+  haptic('impact');
   toggleTray(id);
 }
 
@@ -1890,7 +2196,7 @@ function onSwipeEnd(e) {
   if (!swipe) return;
   const s = swipe;
   swipe = null;
-  if (s.mode !== 'h') { resetSwipeVisual(false); return; }
+  if (s.mode !== 'h') { if (!ptrActive) resetSwipeVisual(false); return; }   // v1.6.0 — PTR 이 피드 transform 을 소유 중이면 건드리지 않는다
   const dx = s.dx;
   const dt = Math.max(1, Date.now() - s.t);
   const velocity = Math.abs(dx) / dt;
@@ -1914,13 +2220,124 @@ function switchSelectionBySwipe(target) {
   setTimeout(() => feedEl.classList.remove('is-swap'), 380);
 }
 
+/* ───────────── v1.6.0 당겨서 새로고침 (오탑 패턴 이식) ─────────────
+   60px 임계 · MAX 92 · 데드존 24 · dy > |dx|*1.8 · scrollY <= 0 에서만 · 가로 스와이프/히어로 레일과 축 충돌 0 */
+function bindPullToRefresh() {
+  const THRESHOLD = 60;
+  const MAX = 92;
+  const VERT_START = 18;
+  const V_RATIO = 1.8;
+  const DEADZONE = 24;
+  const ptr = $('#ptr');
+  const ptrText = $('#ptrText');
+  const header = $('#header');
+  const feedEl = $('#feed');
+  if (!ptr || !ptrText || !header || !feedEl) return;
+  let startX = null;
+  let startY = null;
+  let dist = 0;
+  let pulling = false;
+  let armed = false;
+  let busy = false;
+
+  const positionPtr = () => { ptr.style.top = `${Math.round(header.getBoundingClientRect().bottom + 8)}px`; };
+  const paint = (d) => {
+    ptr.classList.add('show');
+    ptr.classList.toggle('ready', d >= THRESHOLD);
+    ptr.classList.remove('loading');
+    ptrText.textContent = d >= THRESHOLD ? '놓으면 업데이트' : '당겨서';
+    const shift = Math.min(d * 0.5, 34);
+    feedEl.style.transform = shift ? `translateY(${shift}px)` : '';
+  };
+  const hidePtrUI = () => ptr.classList.remove('show', 'ready', 'loading');
+  const reset = (keepFeed = false) => {
+    startX = null;
+    startY = null;
+    dist = 0;
+    pulling = false;
+    armed = false;
+    ptrActive = false;
+    hidePtrUI();
+    if (!keepFeed) {
+      feedEl.style.transition = 'transform .2s ease';
+      feedEl.style.transform = '';
+      setTimeout(() => { feedEl.style.transition = ''; }, 220);
+    }
+  };
+
+  document.addEventListener('touchstart', (e) => {
+    startX = null;
+    startY = null;
+    dist = 0;
+    pulling = false;
+    armed = false;
+    ptrActive = false;
+    if (busy || state.view !== 'rank' || !feed || bodyLocked || e.touches.length !== 1) return;
+    if (swipe && swipe.mode === 'h') return;
+    const target = e.target instanceof Element ? e.target : null;
+    // 히어로 레일·시트·트레이에서 시작한 손짓은 PTR 로 가로채지 않는다
+    if (target && target.closest('#heroCarousel, .hero-carousel, .sheet, #tray, .ptr')) return;
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+  }, { passive: true });
+
+  document.addEventListener('touchmove', (e) => {
+    if (swipe && swipe.mode === 'h') {
+      if (pulling || ptr.classList.contains('show')) reset();
+      return;
+    }
+    if (startY == null || e.touches.length !== 1 || busy) return;
+    const x = e.touches[0].clientX;
+    const y = e.touches[0].clientY;
+    const dx = x - startX;
+    const dy = y - startY;
+    if (!pulling) {
+      if (!(window.scrollY <= 0 && dy >= VERT_START && dy > Math.abs(dx) * V_RATIO)) return;
+      if (bodyLocked || document.body.classList.contains('sheet-open')) return;
+      pulling = true;
+      ptrActive = true;
+    }
+    if (window.scrollY > 0) { reset(); return; }
+    if (e.cancelable) e.preventDefault();
+    if (dy < DEADZONE) return;
+    dist = Math.min(MAX, dy * 0.5);
+    feedEl.style.transition = 'none';
+    positionPtr();
+    paint(dist);
+    if (dist >= THRESHOLD && !armed) { armed = true; haptic('impact'); }   // 임계점 진동 1회
+  }, { passive: false });
+
+  const finish = async () => {
+    if (startY == null) return;
+    if (!pulling) { startX = null; startY = null; dist = 0; return; }
+    const ready = dist >= THRESHOLD;
+    if (!ready) { reset(); return; }
+    startX = null;
+    startY = null;
+    dist = 0;
+    pulling = false;
+    ptrActive = false;
+    busy = true;
+    ptr.classList.add('show', 'loading');
+    ptr.classList.remove('ready');
+    ptrText.textContent = '업데이트 중…';
+    feedEl.style.transition = 'transform .2s ease';
+    feedEl.style.transform = 'translateY(20px)';
+    try { await refreshFeed(); } finally {
+      setTimeout(() => { busy = false; reset(); }, 220);
+    }
+  };
+  document.addEventListener('touchend', finish, { passive: true });
+  document.addEventListener('touchcancel', () => reset(), { passive: true });
+}
+
 /* ───────────── 세션 복원 (카테고리·브랜드·스크롤·트레이 — 탭을 닫으면 사라짐) ───────────── */
 
 function saveSession() {
   try {
     sessionStorage.setItem(SS.sess, JSON.stringify({
       macro: state.macro, sub: state.sub, type: state.type, brands: state.brands,
-      scrollY: Math.round(window.scrollY || 0), tray: state.tray,
+      scrollY: bodyLocked ? sheetScrollY : Math.round(window.scrollY || 0), tray: state.tray,
     }));
   } catch { /* 저장소 막힘 무시 */ }
 }
@@ -2023,13 +2440,33 @@ function applyDeepLink() {
 /* ───────────── 스크롤 ↑/↓ ───────────── */
 
 let fabTimer = 0;
+/* v1.6.0 — 오탑의 스크롤 연동 크롬 이식: --sy(0~60px→0~1) · hd-collapsed 헤더 상태줄 접힘 · dock.is-down 미세 반응 */
 function onScroll() {
+  if (bodyLocked) return;   // 시트로 body 가 position:fixed 인 동안(window.scrollY=0) 은 건드리지 않는다
   const fab = $('#scrollFab');
   const doc = document.documentElement;
+  const y = Math.max(0, window.scrollY || 0);
+  const dy = y - lastChromeY;
+  const sy = Math.min(1, Math.max(0, y / 60));
+  doc.style.setProperty('--sy', sy.toFixed(3));
+  doc.classList.toggle('hd-collapsed', sy > 0.5);
+  const dock = $('#dock');
+  if (dy > 0) {
+    chromeUp = 0;
+    chromeDown += dy;
+    if (chromeDown >= 2) dock?.classList.add('is-down');
+  } else if (dy < 0) {
+    chromeDown = 0;
+    chromeUp += -dy;
+    if (chromeUp >= 6) dock?.classList.remove('is-down');
+  }
+  if (y <= 0) { dock?.classList.remove('is-down'); chromeDown = 0; chromeUp = 0; }
+  lastChromeY = y;
+
   const max = doc.scrollHeight - window.innerHeight;
   if (max < 240) { fab.hidden = true; fab.classList.remove('is-show'); return; }
   fab.hidden = false;
-  const dir = window.scrollY > 420 ? 'up' : 'down';
+  const dir = y > 420 ? 'up' : 'down';
   if (fab.dataset.dir !== dir) {
     fab.dataset.dir = dir;
     fab.setAttribute('aria-label', dir === 'up' ? '맨 위로' : '맨 아래로');
@@ -2039,6 +2476,11 @@ function onScroll() {
   fab.classList.add('is-show');
   clearTimeout(fabTimer);
   fabTimer = setTimeout(() => fab.classList.remove('is-show'), 1500);
+}
+
+function queueOnScroll() {
+  if (scrollRaf) return;
+  scrollRaf = requestAnimationFrame(() => { scrollRaf = 0; onScroll(); });
 }
 
 /* ───────────── 이벤트 연결 ───────────── */
@@ -2095,6 +2537,7 @@ function bindEvents() {
   });
   $('#brandSearch').addEventListener('input', () => { brandSheetLimit = BRAND_SHEET_PAGE; renderBrandSheet(); });
   $('#brandApplyBtn').addEventListener('click', () => {
+    haptic('success');
     if (brandDraft) state.brands = [...brandDraft];
     state.limit = PAGE;
     closeBrandSheet();
@@ -2102,6 +2545,7 @@ function bindEvents() {
     render();
   });
   $('#brandResetBtn').addEventListener('click', () => {
+    haptic('impact');
     if (brandDraft) brandDraft.clear();
     state.brands = [];
     state.limit = PAGE;
@@ -2117,18 +2561,20 @@ function bindEvents() {
   $('#sortSeg').addEventListener('click', (e) => {
     const b = e.target.closest('.seg-btn');
     if (!b) return;
+    haptic('selection');
     state.sort = b.dataset.sort;
     lsSet(LS.sort, state.sort);
     state.limit = PAGE;
     render();
-  });  $('#hotChip').addEventListener('click', () => { state.hot = !state.hot; state.limit = PAGE; render(); });
-  $('#crossChip').addEventListener('click', () => { state.cross = !state.cross; state.limit = PAGE; render(); });
+  });  $('#hotChip').addEventListener('click', () => { haptic('impact'); state.hot = !state.hot; state.limit = PAGE; render(); });
+  $('#crossChip').addEventListener('click', () => { haptic('impact'); state.cross = !state.cross; state.limit = PAGE; render(); });
 
   // 쇼핑몰 시트
   $('#mallSheetBtn').addEventListener('click', openMallSheet);
   $('#mallSheetClose').addEventListener('click', closeMallSheet);
   $('#mallApplyBtn').addEventListener('click', closeMallSheet);
   $('#mallResetBtn').addEventListener('click', () => {
+    haptic('impact');
     state.malls = [];
     lsSet(LS.malls, state.malls);
     state.limit = PAGE;
@@ -2139,6 +2585,7 @@ function bindEvents() {
     if (e.target === e.currentTarget) { closeMallSheet(); return; }
     const btn = e.target.closest('[data-mall]');
     if (!btn) return;
+    haptic('selection');
     const id = btn.dataset.mall;
     if (id === 'all') state.malls = [];
     else {
@@ -2157,6 +2604,7 @@ function bindEvents() {
   $('#catMajor').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-major]');
     if (!btn) return;
+    haptic('selection');
     catSheetMacro = btn.dataset.major;
     renderCatSheet();
     const on = $(`#catMajor [data-major="${catSheetMacro}"]`);
@@ -2180,6 +2628,7 @@ function bindEvents() {
       if ($('#catSheet').hidden) openCatSheet(); else closeCatSheet();
       return;
     }
+    if (Date.now() < viewAnimLockUntil) return;   // v1.6.0 — 탭 방향 슬라이드 중 연타 잠금
     if (!$('#catSheet').hidden) closeCatSheet();
     if (!$('#brandSheet').hidden) closeBrandSheet();
     setView(tab.dataset.tab);
@@ -2188,12 +2637,13 @@ function bindEvents() {
   $('#savedBtn').addEventListener('click', () => { state.savedView = 'saved'; setView('saved'); });
   $('#settingsBtn').addEventListener('click', () => setView('settings'));
 
-  // 새로고침
+  // 새로고침 (v1.6.0 — 당겨서 새로고침과 refreshFeed 공유 · 동시 실행 잠금)
   $('#refreshBtn').addEventListener('click', async () => {
+    if (refreshing) return;
+    haptic('impact');
     const btn = $('#refreshBtn');
     btn.classList.add('is-spinning');
-    try { await loadFeed(true); renderChips(); render(); toast('최신 목록으로 불러왔어요'); }
-    catch { toast('불러오지 못했어요 · 잠시 뒤 다시'); }
+    try { await refreshFeed(); }
     finally { setTimeout(() => btn.classList.remove('is-spinning'), 500); }
   });
 
@@ -2202,9 +2652,9 @@ function bindEvents() {
     const saveBtn = e.target.closest('[data-save]');
     if (saveBtn) { e.preventDefault(); toggleSave(saveBtn.dataset.save); return; }
     const shareBtn = e.target.closest('[data-share]');
-    if (shareBtn) { e.preventDefault(); shareProduct(shareBtn.dataset.share); return; }
+    if (shareBtn) { e.preventDefault(); haptic('impact'); shareProduct(shareBtn.dataset.share); return; }
     const more = e.target.closest('[data-more]');
-    if (more) { state.limit += PAGE; renderFeed(); requestAnimationFrame(syncAllSegs); return; }
+    if (more) { haptic('selection'); state.limit += PAGE; renderFeed(); requestAnimationFrame(syncAllSegs); return; }
     const reset = e.target.closest('[data-reset-filters]');
     if (reset) { resetAllFilters(); return; }
     const sv = e.target.closest('[data-savedview]');
@@ -2219,6 +2669,7 @@ function bindEvents() {
     }
     const th = e.target.closest('[data-theme-opt]');
     if (th) {
+      haptic('selection');
       state.themePref = th.dataset.themeOpt;
       lsSet(LS.theme, state.themePref);
       applyTheme();
@@ -2284,12 +2735,13 @@ function bindEvents() {
 
   // ↑/↓ 유리 버튼
   $('#scrollFab').addEventListener('click', () => {
+    haptic('impact');
     const fab = $('#scrollFab');
     const top = fab.dataset.dir === 'up' ? 0 : document.documentElement.scrollHeight;
-    window.scrollTo({ top, behavior: 'smooth' });
+    window.scrollTo({ top, behavior: reducedMotion() ? 'auto' : 'smooth' });
   });
 
-  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('scroll', queueOnScroll, { passive: true });
   let sessTimer = 0;
   window.addEventListener('scroll', () => {
     if (sessTimer) return;
@@ -2298,6 +2750,9 @@ function bindEvents() {
   window.addEventListener('pagehide', saveSession);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveSession(); });
   window.addEventListener('resize', () => { syncAllSegs(); onScroll(); if (feed) updateHeaderStats(); });
+  window.addEventListener('online', updateOfflineBanner);
+  window.addEventListener('offline', updateOfflineBanner);
+  window.addEventListener('oneulshopping-offline', (e) => { offlineFromNative = !!(e && e.detail); updateOfflineBanner(); });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (!$('#cmpSheet').hidden) closeCompareSheet();
@@ -2328,15 +2783,26 @@ function boot() {
   if (window.visualViewport) window.visualViewport.addEventListener('resize', detectFontScale, { passive: true });
   syncChips();
   bindEvents();
+  bindPullToRefresh();
+  bindSheetDrag();
 
   updateGuideLine();
+  updateOfflineBanner();
+  bootFeed();
+  setInterval(() => { if (feed) updateHeaderStats(); }, 60000);
+}
 
-  loadFeed()
-    .then(() => {
-      // 같은 탭에서 새로고침했다면 보던 카테고리·브랜드·스크롤 위치·빠른 비교 트레이를 그대로 되살린다
-      const restored = restoreSession();
-      // 링크로 들어온 ?cat=·?brand=·?sort= (또는 #cat=·#brand=·#sort=) 가 세션 복원보다 우선한다
-      const linked = applyDeepLink();
+/* v1.6.0 — 콜드스타트: 캐시/번들 선렌더(원격 6초 대기 제거) → 원격 도착 시 현재 화면 상태를 지키며 교체 */
+async function bootFeed() {
+  let earlyDone = false;
+  let linked = false;
+  let restored = 0;
+  try {
+    const early = await preloadFeedSnapshot();
+    if (early) {
+      applyFeedData(early, 'cache', 'cache');
+      restored = restoreSession();
+      linked = applyDeepLink();
       renderChips();
       if (linked) {
         const chip = $('#subChips .subchip.is-on') || $('#macroChips .chip.is-on');
@@ -2346,12 +2812,43 @@ function boot() {
       renderTray();
       if (!linked && restored > 0) requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, restored)));
       onScroll();
-    })
-    .catch(() => {
+      earlyDone = true;
+    }
+  } catch (err) {
+    console.warn('[오늘의쇼핑] 캐시 선렌더 실패', err);
+  }
+  try {
+    const { data, source, branch } = await fetchFeed();
+    applyFeedData(data, source, branch);
+    if (!isNativeApp()) lsSet(LS.feedCache, data);   // v1.6.0 — 다음 콜드스타트 선렌더용
+    if (!earlyDone) {
+      // 같은 탭에서 새로고침했다면 보던 카테고리·브랜드·스크롤 위치·빠른 비교 트레이를 그대로 되살린다
+      restored = restoreSession();
+      // 링크로 들어온 ?cat=·?brand=·?sort= (또는 #cat=·#brand=·#sort=) 가 세션 복원보다 우선한다
+      linked = applyDeepLink();
+      renderChips();
+      if (linked) {
+        const chip = $('#subChips .subchip.is-on') || $('#macroChips .chip.is-on');
+        if (chip) requestAnimationFrame(() => chip.scrollIntoView({ inline: 'center', block: 'nearest' }));
+      }
+      setView('rank');
+      renderTray();
+      if (!linked && restored > 0) requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, restored)));
+    } else {
+      // 선렌더 뒤 원격 교체 — 사용자가 그 사이 바꾼 필터·탭은 그대로 둔다
+      renderChips();
+      render();
+      renderTray();
+    }
+    onScroll();
+    updateOfflineBanner();
+  } catch (err) {
+    if (!earlyDone) {
       $('#feed').innerHTML = `<div class="empty"><span class="empty-ico" aria-hidden="true">📡</span><strong>목록을 불러오지 못했어요</strong>잠시 뒤 다시 시도해 주세요.<div style="margin-top:14px"><button class="btn-primary" type="button" style="flex:none;padding:0 20px;height:44px" onclick="location.reload()">다시 불러오기</button></div></div>`;
       $('#statLine').textContent = '불러오기 실패';
-    });
-  setInterval(() => { if (feed) updateHeaderStats(); }, 60000);
+    }
+    updateOfflineBanner();
+  }
 }
 
 boot();
