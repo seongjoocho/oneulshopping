@@ -1442,7 +1442,12 @@ async function loadShinsegaePaged() {
 }
 
 const NBKOREA_CIDX = ['1385', '1386', '1387', '1269', '1272', '1273', '1840']; // v1.5.3: 베스트 3 + cIdx 1269·1272·1273·1840 (각 28건 · 1840 은 6건 · 합집합 123건)
-async function loadNbkoreaPaged() {
+/** 뉴발란스 KR 은 해외 IP(GitHub Actions)에서 HTTP 403 으로 막는다 — 지그재그(해외 IP 0B)와 같은 e.skip(직전 목록 유지) 대상
+ *  국내 IP(갤럭시북)에서의 403 은 그대로 실패로 남겨 차단과 구분한다. */
+export function isNbkoreaOverseasBlock(status, env = process.env) {
+  return Number(status) === 403 && env?.GITHUB_ACTIONS === 'true';
+}
+export async function loadNbkoreaPaged({ getTextFn = getText, env = process.env } = {}) {
   const cap = capForSite('nbkorea');
   const out = [];
   const seen = new Set();
@@ -1450,8 +1455,21 @@ async function loadNbkoreaPaged() {
     if (i > 0) await sleep(DELAY_MS);
     const url = `https://www.nbkorea.com/product/featuredList.action?cIdx=${NBKOREA_CIDX[i]}&cateGrpCode=250100`;
     let r = null;
-    try { r = await getText(url, { Accept: 'text/html' }); } catch (e) { if (i === 0) throw e; break; }
-    if (!r || r.status !== 200) { if (i === 0) throw new Error(`HTTP ${r?.status || 0}`); break; }
+    try { r = await getTextFn(url, { Accept: 'text/html' }); } catch (e) { if (i === 0) throw e; break; }
+    if (!r || r.status !== 200) {
+      if (i === 0) {
+        const status = Number(r?.status) || 0;
+        if (isNbkoreaOverseasBlock(status, env)) {
+          // 해외 IP(GitHub Actions, 2026-12-28 17:17 실측: HTTP 403) — 실패로 세지 않고 이번만 건너뛴다 → collect() 가 직전 목록을 유지
+          const e = new Error(`HTTP ${status} — 해외 IP(GitHub Actions) 차단 · 국내 IP(갤럭시북)만 수집`);
+          e.skip = true;
+          e.status = status;
+          throw e;
+        }
+        throw new Error(`HTTP ${status}`);
+      }
+      break;
+    }
     let added = 0;
     for (const it of parseNbkorea(r.text)) { if (seen.has(it.id)) continue; seen.add(it.id); out.push(it); added += 1; }
     if (i === 0 && !out.length) throw new Error('파싱 결과 0건');

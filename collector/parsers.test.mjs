@@ -19,6 +19,7 @@ import {
   parseNikeWall, loadNike, NIKE_WALL_URL, NIKE_MAX_PAGES, ssgRankingMeta, parseSsgArea, loadSsgPaged,
   SSG_RANKING_URL, SSG_AREA_URL, SSG_MAX_PAGES, parseHmallBest, loadHmallBest, HMALL_BEST_URL,
   loadHwahaePaged, HWAHAE_RANKING_IDS,
+  loadNbkoreaPaged, isNbkoreaOverseasBlock,
 } from './collect.mjs';
 import { classify, visibleCategories, CATEGORY_IDS } from './classify.mjs';
 import {
@@ -1663,4 +1664,70 @@ test('v1.5.3 화해 랭킹 분할 로더: ranking detail 5개를 차례로 호�
   assert.deepEqual(items.map((x) => x.rank), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   // 첫 요청(5102 전체)이 실패하면 던진다 → SITES 화해 로더가 HTML 폴백
   await assert.rejects(() => loadHwahaePaged({ getTextFn: async () => ({ status: 500, text: '' }) }));
+});
+
+/* ───────────── 뉴발란스 해외 IP(GitHub Actions) HTTP 403 → skip(직전 목록 유지) ───────────── */
+
+test('nbkorea: 해외 IP(GitHub Actions) HTTP 403 은 실패가 아니라 skip(직전 목록 유지) — 국내 IP 403 은 그대로 실패', async () => {
+  // 판정 헬퍼: GITHUB_ACTIONS=true + 403 일 때만 건너뜀
+  assert.equal(isNbkoreaOverseasBlock(403, { GITHUB_ACTIONS: 'true' }), true);
+  assert.equal(isNbkoreaOverseasBlock(403, {}), false);
+  assert.equal(isNbkoreaOverseasBlock(403, { GITHUB_ACTIONS: 'false' }), false);
+  assert.equal(isNbkoreaOverseasBlock(500, { GITHUB_ACTIONS: 'true' }), false);
+
+  const seen = [];
+  const get403 = async (url) => { seen.push(url); return { status: 403, text: '<html>403 Forbidden</html>' }; };
+  // GitHub Actions(해외 IP): 첫 요청 403 → e.skip = true · e.status = 403
+  await assert.rejects(
+    () => loadNbkoreaPaged({ getTextFn: get403, env: { GITHUB_ACTIONS: 'true' } }),
+    (e) => {
+      assert.equal(e.skip, true);
+      assert.equal(e.status, 403);
+      assert.ok(String(e.message).includes('403'), e.message);
+      return true;
+    },
+  );
+  assert.equal(seen.length, 1);
+  assert.ok(seen[0].startsWith('https://www.nbkorea.com/product/featuredList.action?cIdx=1385'));
+  // 국내 IP(갤럭시북): 같은 403 도 skip 없이 일반 실패
+  await assert.rejects(
+    () => loadNbkoreaPaged({ getTextFn: get403, env: {} }),
+    (e) => {
+      assert.equal(e.skip, undefined);
+      assert.equal(e.message, 'HTTP 403');
+      return true;
+    },
+  );
+
+  // collect(): skip 이면 직전 뉴발란스 상품을 지키고 빨간 실패로 세지 않는다
+  const nb = SITES.find((s) => s.id === 'nbkorea');
+  const origLoad = nb.load;
+  nb.load = () => loadNbkoreaPaged({ getTextFn: get403, env: { GITHUB_ACTIONS: 'true' } });
+  const base = { originalPrice: null, discountRate: 0, image: '', url: '', category: 'other', reviewCount: null, rating: null, crossCount: 1, crossSites: [], hot: false, bundle: false, rankDelta: null };
+  const prevFeed = {
+    generatedAtMs: 1700000000000,
+    sites: [{ id: 'nbkorea', name: '뉴발란스', group: '패션', ok: true, status: 200, count: 2 }],
+    products: [
+      { ...base, id: 'nbkorea:NBPFZX102K-19', site: 'nbkorea', siteName: '뉴발란스', brand: '뉴발란스', name: '뉴발란스 530', price: 139000, url: 'https://www.nbkorea.com/product/productDetail.action?styleCode=NBPFZX102K&colCode=19&cIdx=1385', category: 'shoes', pct: 1, score: 90 },
+      { ...base, id: 'nbkorea:M990GL5-10', site: 'nbkorea', siteName: '뉴발란스', brand: '뉴발란스', name: '뉴발란스 990', price: 259000, url: 'https://www.nbkorea.com/product/productDetail.action?styleCode=M990GL5&colCode=10&cIdx=1385', category: 'shoes', pct: 0, score: 60 },
+    ],
+  };
+  try {
+    const feed = await collect({ only: ['nbkorea'], prevFeed, log: () => {} });
+    const report = feed.sites.find((s) => s.id === 'nbkorea');
+    assert.equal(report.ok, true); // 실패(빨간불)가 아니라 '직전'(주황불)
+    assert.equal(report.skipped, true);
+    assert.equal(report.stale, true);
+    assert.equal(report.carried, true);
+    assert.equal(report.status, 403);
+    assert.equal(report.count, 2);
+    assert.equal(report.error, null);
+    const kept = feed.products.filter((p) => p.site === 'nbkorea');
+    assert.equal(kept.length, 2);
+    assert.deepEqual(kept.map((p) => p.id).sort(), ['nbkorea:M990GL5-10', 'nbkorea:NBPFZX102K-19']);
+    assert.equal(kept.find((p) => p.id === 'nbkorea:NBPFZX102K-19').pct, 1); // 점수·순위가 0으로 무너지지 않는다
+    assert.equal(feed.totals.sitesFail, 0);
+  } finally {
+    nb.load = origLoad;
+  }
 });
