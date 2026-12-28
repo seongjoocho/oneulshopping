@@ -1,7 +1,7 @@
 # 오늘의쇼핑 모바일 앱 (Capacitor 8 · iOS / Android)
 
 `app/` 원본을 수정하지 않고 `mobile/www/`로 복사한 뒤, 앱 전용 기능(`src/`)만 주입해 iOS · Android 앱으로 묶습니다.
-최신 상품 목록은 `https://oneulshopping-app.vercel.app/data/feed.json`에서 받고, 실패하면 마지막으로 받은 목록이나 앱에 포함된 목록을 표시합니다.
+최신 상품 목록은 실시간 `feed` 브랜치 raw(`https://raw.githubusercontent.com/seongjoocho/oneulshopping/feed/app/data/feed.json`)와 `main` raw 중 더 최신 것을 먼저 읽고(1.1.0), 둘 다 실패하면 `https://oneulshopping-app.vercel.app/data/feed.json` 미러를 시도합니다. 그래도 실패하면 마지막으로 받은 목록이나 앱에 포함된 목록을 표시합니다.
 
 Capacitor 9는 iOS 16 이상을 요구하므로, iOS 15를 지원하는 8 버전을 사용합니다.
 Android 패키지(`com.oneulshopping.app`)는 준비가 끝났고, **Android AdMob 실제 ID 3개가 반영**되어 있습니다.

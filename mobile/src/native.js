@@ -7,7 +7,7 @@ import { App } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
 import { NATIVE_FEED_ID, NATIVE_SLOT_KEY, showPrivacyOptions, startAds } from './ads.js';
-import { FEED_CACHE_KEY, createFeedLoader, isFeed, isFeedUrl } from './feed.js';
+import { FEED_CACHE_KEY, createFeedLoader, fetchLatestFeed, isFeed, isFeedUrl } from './feed.js';
 
 const CONFIG = __APP_CONFIG__;
 const platform = Capacitor.getPlatform();
@@ -24,22 +24,29 @@ const loadFeed = createFeedLoader({
     try { window.dispatchEvent(new CustomEvent('oneulshopping-offline', { detail: offline })); } catch { /* 무시 */ }
   },
   // 네이티브 HTTP 를 쓰므로 CORS 설정에 의존하지 않습니다.
+  // 1.1.0 — 실시간 feed 브랜치 raw(feed·main 중 최신)를 먼저 읽고, 실패하면 siteUrl 미러로 폴백합니다.
   getRemote: async () => {
-    const url = `${CONFIG.siteUrl}/data/feed.json?t=${Date.now()}`;
-    if (!Capacitor.isNativePlatform()) {
-      // 웹 미리보기: CapacitorHttp 웹 구현이 window.fetch 를 다시 타서 무한 재귀가 나지 않도록 원래 fetch 를 씁니다.
-      const res = await webFetch(url, { cache: 'no-store' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
-    }
-    const res = await CapacitorHttp.get({
-      url,
-      responseType: 'json',
-      connectTimeout: 8000,
-      readTimeout: 8000,
+    const t = Date.now();
+    const fetchJson = async (url) => {
+      if (!Capacitor.isNativePlatform()) {
+        // 웹 미리보기: CapacitorHttp 웹 구현이 window.fetch 를 다시 타서 무한 재귀가 나지 않도록 원래 fetch 를 씁니다.
+        const res = await webFetch(url, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      }
+      const res = await CapacitorHttp.get({
+        url,
+        responseType: 'json',
+        connectTimeout: 8000,
+        readTimeout: 8000,
+      });
+      if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+      return typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+    };
+    return fetchLatestFeed(fetchJson, {
+      cacheBust: () => t,
+      fallbackUrls: [`${CONFIG.siteUrl}/data/feed.json?t=${t}`],
     });
-    if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
-    return typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
   },
   getBundled: async () => (await webFetch('./data/feed.json')).json(),
 });
