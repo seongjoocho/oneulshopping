@@ -1,0 +1,41 @@
+{
+ "respCode": "dp.clt.00001",
+ "successYn": "Y",
+ "respData": {
+  "bestList": [
+   {
+    "slitmCd": "2244844792",
+    "slitmNm": "[5+5] 겨울 필수템 따뜻한 에스닉/심플도톰/스마일패치 기모 남녀공용 양말세트 (총 10켤레)",
+    "sellPrc": 9900,
+    "brndNm": "할인바이할인",
+    "itemEvalCnt": null,
+    "itemEvalEvgScrg": null,
+    "itemBaseImgNm": "2244844792_0.jpg",
+    "orglImgNm": "2244844792_0.jpg",
+    "qryRank": null
+   },
+   {
+    "slitmCd": "2252561655",
+    "slitmNm": "올챌린지 걸어쓰는 3겹 훅 키친타올 250매 4개입",
+    "sellPrc": 9900,
+    "brndNm": "올챌린지",
+    "itemEvalCnt": null,
+    "itemEvalEvgScrg": null,
+    "itemBaseImgNm": "2252561655_0.jpg",
+    "orglImgNm": "2252561655_0.jpg",
+    "qryRank": null
+   },
+   {
+    "slitmCd": "2256896672",
+    "slitmNm": "[인귤]제주 햇감귤 로얄과 4.5kg",
+    "sellPrc": 12900,
+    "brndNm": "감동",
+    "itemEvalCnt": null,
+    "itemEvalEvgScrg": null,
+    "itemBaseImgNm": "2256896672_0.jpg",
+    "orglImgNm": "2256896672_0.jpg",
+    "qryRank": null
+   }
+  ]
+ }
+}

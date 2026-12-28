@@ -1,0 +1,141 @@
+{
+ "marketplace": "KR",
+ "language": "ko",
+ "pages": {
+  "next": "/discover/product_wall/v1/marketplace/KR/language/ko/consumerChannelId/d9a5bc42-4b9c-4976-858a-f159cf99c647?path=/kr/w/best-sellers-76m50&attributeIds=a49f8e69-ff9c-4356-89d8-d4a098fc02c2&queryType=PRODUCTS&anchor=100&count=100",
+  "totalPages": 6,
+  "totalResources": 564
+ },
+ "productGroupings": [
+  {
+   "cardType": "default",
+   "products": [
+    {
+     "productCode": "HQ4307-001",
+     "productType": "FOOTWEAR",
+     "copy": {
+      "title": "나이키 마인드 001",
+      "subTitle": "남성 프리게임 뮬"
+     },
+     "prices": {
+      "currency": "KRW",
+      "currentPrice": 119000,
+      "initialPrice": 119000,
+      "discountPercentage": 0
+     },
+     "colorwayImages": {
+      "squarishURL": "https://static.nike.com/a/images/t_default/u_9ddf04c7-2a9a-4d76-add1-d15af8f0263d,c_scale,fl_relative,w_1.0,h_1.0,fl_layer_apply/ef2f4720-6ad2-4457-94b5-7a2390cf3cec/NIKE+MIND+001.png",
+      "portraitURL": "https://static.nike.com/a/images/t_default/u_9ddf04c7-2a9a-4d76-add1-d15af8f0263d,c_scale,fl_relative,w_1.0,h_1.0,fl_layer_apply/9e731ef9-e141-4b41-84c0-adc38c00d960/NIKE+MIND+001.png"
+     },
+     "pdpUrl": {
+      "url": "https://www.nike.com/kr/t/나이키-마인드-001-남성-프리게임-뮬-Gx15ZMG5/HQ4307-001"
+     }
+    }
+   ]
+  },
+  {
+   "cardType": "default",
+   "products": [
+    {
+     "productCode": "HQ4307-003",
+     "productType": "FOOTWEAR",
+     "copy": {
+      "title": "나이키 마인드 001",
+      "subTitle": "남성 프리게임 뮬"
+     },
+     "prices": {
+      "currency": "KRW",
+      "currentPrice": 119000,
+      "initialPrice": 119000,
+      "discountPercentage": 0
+     },
+     "colorwayImages": {
+      "squarishURL": "https://static.nike.com/a/images/t_default/u_9ddf04c7-2a9a-4d76-add1-d15af8f0263d,c_scale,fl_relative,w_1.0,h_1.0,fl_layer_apply/988111eb-8234-475c-953f-3813db04418e/NIKE+MIND+001.png",
+      "portraitURL": "https://static.nike.com/a/images/t_default/u_9ddf04c7-2a9a-4d76-add1-d15af8f0263d,c_scale,fl_relative,w_1.0,h_1.0,fl_layer_apply/930c1f5c-5116-4ed4-b650-333074bbde60/NIKE+MIND+001.png"
+     },
+     "pdpUrl": {
+      "url": "https://www.nike.com/kr/t/나이키-마인드-001-남성-프리게임-뮬-Gx15ZMG5/HQ4307-003"
+     }
+    }
+   ]
+  },
+  {
+   "cardType": "default",
+   "products": [
+    {
+     "productCode": "HQ4309-001",
+     "productType": "FOOTWEAR",
+     "copy": {
+      "title": "나이키 마인드 001",
+      "subTitle": "여성 프리게임 뮬"
+     },
+     "prices": {
+      "currency": "KRW",
+      "currentPrice": 119000,
+      "initialPrice": 119000,
+      "discountPercentage": 0
+     },
+     "colorwayImages": {
+      "squarishURL": "https://static.nike.com/a/images/t_default/u_9ddf04c7-2a9a-4d76-add1-d15af8f0263d,c_scale,fl_relative,w_1.0,h_1.0,fl_layer_apply/c10dad3d-6548-43e0-883c-bb145a97bced/W+NIKE+MIND+001.png",
+      "portraitURL": "https://static.nike.com/a/images/t_default/u_9ddf04c7-2a9a-4d76-add1-d15af8f0263d,c_scale,fl_relative,w_1.0,h_1.0,fl_layer_apply/cbc02296-8dbf-429d-95d2-2ce8d9a0b664/W+NIKE+MIND+001.png"
+     },
+     "pdpUrl": {
+      "url": "https://www.nike.com/kr/t/나이키-마인드-001-여성-프리게임-뮬-G0ktmq8q/HQ4309-001"
+     }
+    }
+   ]
+  },
+  {
+   "cardType": "default",
+   "products": [
+    {
+     "productCode": "IO9979-001",
+     "productType": "FOOTWEAR",
+     "copy": {
+      "title": "나이키 P-6000 SE",
+      "subTitle": "여성 신발"
+     },
+     "prices": {
+      "currency": "KRW",
+      "currentPrice": 149000,
+      "initialPrice": 149000,
+      "discountPercentage": 0
+     },
+     "colorwayImages": {
+      "squarishURL": "https://static.nike.com/a/images/t_default/u_9ddf04c7-2a9a-4d76-add1-d15af8f0263d,c_scale,fl_relative,w_1.0,h_1.0,fl_layer_apply/fbb2b629-89eb-41a6-a46d-3bfa85352ef8/W+NIKE+P-6000+SE.png",
+      "portraitURL": "https://static.nike.com/a/images/t_default/u_9ddf04c7-2a9a-4d76-add1-d15af8f0263d,c_scale,fl_relative,w_1.0,h_1.0,fl_layer_apply/d8e4390a-eece-43cc-a999-f89d43ecf8e1/W+NIKE+P-6000+SE.png"
+     },
+     "pdpUrl": {
+      "url": "https://www.nike.com/kr/t/나이키-p-6000-se-여성-신발-T3BOcrHf/IO9979-001"
+     }
+    }
+   ]
+  },
+  {
+   "cardType": "default",
+   "products": [
+    {
+     "productCode": "IW3882-200",
+     "productType": "FOOTWEAR",
+     "copy": {
+      "title": "나이키스킴스 와플 레이서",
+      "subTitle": "여성 신발"
+     },
+     "prices": {
+      "currency": "KRW",
+      "currentPrice": 179000,
+      "initialPrice": 179000,
+      "discountPercentage": 0
+     },
+     "colorwayImages": {
+      "squarishURL": "https://static.nike.com/a/images/t_default/u_9ddf04c7-2a9a-4d76-add1-d15af8f0263d,c_scale,fl_relative,w_1.0,h_1.0,fl_layer_apply/9c41ca98-9902-4b9c-91f8-9a6320016864/W+NIKESKIMS+WAFFLE+RACER.png",
+      "portraitURL": "https://static.nike.com/a/images/t_default/u_9ddf04c7-2a9a-4d76-add1-d15af8f0263d,c_scale,fl_relative,w_1.0,h_1.0,fl_layer_apply/f2744641-e140-458f-927c-0cbf5379558e/W+NIKESKIMS+WAFFLE+RACER.png"
+     },
+     "pdpUrl": {
+      "url": "https://www.nike.com/kr/t/나이키스킴스-와플-레이서-여성-신발-PkbV0Z6Z/IW3882-200"
+     }
+    }
+   ]
+  }
+ ]
+}

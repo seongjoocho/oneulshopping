@@ -16,6 +16,9 @@ import {
   extractBrandFromName, normalizeDiscount, encodeFeed, decodeFeed,
   parseKolonmallGraphql, load29cmPaged, loadWconceptPaged, loadKolonmallBest, loadAbcmartPaged,
   CM29_CATEGORIES, WCONCEPT_DATE_TYPES, ABCMART_RANK_TABS, KOLONMALL_BEST_QUERY, KOLONMALL_GRAPHQL_URL,
+  parseNikeWall, loadNike, NIKE_WALL_URL, NIKE_MAX_PAGES, ssgRankingMeta, parseSsgArea, loadSsgPaged,
+  SSG_RANKING_URL, SSG_AREA_URL, SSG_MAX_PAGES, parseHmallBest, loadHmallBest, HMALL_BEST_URL,
+  loadHwahaePaged, HWAHAE_RANKING_IDS,
 } from './collect.mjs';
 import { classify, visibleCategories, CATEGORY_IDS } from './classify.mjs';
 import {
@@ -1248,17 +1251,17 @@ test('v1.3 피드 형식: rd(상승 자리 수)·prevAt 이 encode/decode 라운
 
 /* ───────────── v1.5.1: 몰별 상한 확장 + 대량 수집 보호 ───────────── */
 
-test('v1.5.1 수집 상한: 몰별 SITE_CAPS 합계가 TOTAL_CAP(5,000) 이하이고 주요 몰 상한이 늘었다', () => {
+test('v1.5.1 수집 상한: 몰별 SITE_CAPS 합계가 TOTAL_CAP 이하이고 주요 몰 상한이 늘었다', () => {
   const sum = Object.values(SITE_CAPS).reduce((a, b) => a + b, 0);
   assert.ok(sum <= TOTAL_CAP, `${sum} <= ${TOTAL_CAP}`);
-  assert.equal(TOTAL_CAP, 5000);
+  assert.equal(TOTAL_CAP, 6000); // v1.5.3: 5,000 → 6,000 (SITE_CAPS 합계 5,440)
   assert.ok(SITE_CAPS.gsshop >= 200 && SITE_CAPS.auction >= 200 && SITE_CAPS.cjonstyle >= 300);
   assert.ok(SITE_CAPS.daiso >= 500 && SITE_CAPS.musinsa >= 300 && SITE_CAPS.musinsa_beauty >= 300);
   assert.ok(SITE_CAPS.kurly >= 300 && SITE_CAPS.ssf >= 180 && SITE_CAPS.zigzag >= 60);
   assert.ok(SITE_CAPS.hwahae >= 50 && SITE_CAPS.shinsegae >= 90 && SITE_CAPS.eql >= 60);
   assert.equal(capForSite('zigzag'), SITE_CAPS.zigzag);
   assert.equal(capForSite('알수없는몰'), 200);
-  assert.deepEqual(ZIGZAG_EXTRA_CATEGORIES, ['623', '560']);
+  assert.deepEqual(ZIGZAG_EXTRA_CATEGORIES, ['623', '560', '436', '547']);
 });
 
 test('v1.5.1 화해 gateway 랭킹 JSON 파서: details → 상품 (goods 없으면 product.price)', () => {
@@ -1345,7 +1348,9 @@ test('v1.5.2 4개 몰 분할 상한: SITE_CAPS 가 늘었고 합계는 TOTAL_CAP
   assert.equal(capForSite('kolonmall'), SITE_CAPS.kolonmall);
   assert.deepEqual(CM29_CATEGORIES, ['100100100', '269100100', '270100100', '266100100', '292100100']);
   assert.deepEqual(WCONCEPT_DATE_TYPES, ['daily', 'weekly', 'monthly', 'realtime']);
-  assert.deepEqual(ABCMART_RANK_TABS.map(([tab, type]) => `${tab}/${type}`), ['R/V', 'W/P', 'M/P', 'R/S']);
+  // v1.5.3: 4탭 + 성별 코드 3분할 = 7조합
+  assert.deepEqual(ABCMART_RANK_TABS.map(([tab, type]) => `${tab}/${type}`).slice(0, 4), ['R/V', 'W/P', 'M/P', 'R/S']);
+  assert.equal(ABCMART_RANK_TABS.length, 7);
 });
 
 test('v1.5.2 29CM 카테고리 분할 로더: 카테고리 코드를 차례로 1회씩 호출 · 중복 제거 · 순번 재계산', async () => {
@@ -1457,21 +1462,205 @@ test('v1.5.2 ABC마트 실시간 판매 랭킹 마크업: prod-name 뒤 stock-di
 test('v1.5.2 ABC마트 랭킹 탭 분할 로더: tabGbn·searchType 4조합 호출 · 중복 제거 · 순번 재계산', async () => {
   const block = (no, name, price) => `<ul><li class="col-list-item prod-item" data-product-no="${no}"><span class="prod-brand">나이키</span> <span class="prod-name">${name}</span> <span class="prod-price"><span class="price-normal-cost">${price}</span><span class="price-cost">${price}</span></span><a href="/product?prdtNo=${no}" class="prod-link"></a></li></ul>`;
   const pages = {
-    'R/V': block(1, '상품A', '10,000') + block(2, '상품B', '20,000'),
-    'W/P': block(2, '상품B', '20,000') + block(3, '상품C', '30,000'),
-    'M/P': block(3, '상품C', '30,000') + block(4, '상품D', '40,000'),
-    'R/S': block(4, '상품D', '40,000') + block(5, '상품E', '50,000'),
+    'R/V/': block(1, '상품A', '10,000') + block(2, '상품B', '20,000'),
+    'W/P/': block(2, '상품B', '20,000') + block(3, '상품C', '30,000'),
+    'M/P/': block(3, '상품C', '30,000') + block(4, '상품D', '40,000'),
+    'R/S/': block(4, '상품D', '40,000') + block(5, '상품E', '50,000'),
+    'R/V/10001': block(5, '상품E', '50,000') + block(6, '상품F', '60,000'),
+    'R/V/10002': block(6, '상품F', '60,000') + block(7, '상품G', '70,000'),
+    'R/V/10003': block(7, '상품G', '70,000') + block(8, '상품H', '80,000'),
   };
   const calls = [];
   const getTextFn = async (url) => {
     calls.push(url);
     const u = new URL(url);
-    return { status: 200, text: pages[`${u.searchParams.get('tabGbn')}/${u.searchParams.get('searchType')}`] || '' };
+    return { status: 200, text: pages[`${u.searchParams.get('tabGbn')}/${u.searchParams.get('searchType')}/${u.searchParams.get('genderGbnCode')}`] || '' };
   };
   const items = await loadAbcmartPaged({ getTextFn });
-  assert.equal(calls.length, 4);
-  assert.deepEqual(calls.map((x) => { const u = new URL(x); return `${u.searchParams.get('tabGbn')}/${u.searchParams.get('searchType')}`; }), ['R/V', 'W/P', 'M/P', 'R/S']);
+  assert.equal(calls.length, 7);
+  assert.deepEqual(calls.map((x) => { const u = new URL(x); return `${u.searchParams.get('tabGbn')}/${u.searchParams.get('searchType')}/${u.searchParams.get('genderGbnCode')}`; }), ['R/V/', 'W/P/', 'M/P/', 'R/S/', 'R/V/10001', 'R/V/10002', 'R/V/10003']);
   assert.ok(calls.every((x) => x.includes('searchChnnlNo=10001') && x.includes('rowsPerPage=40')));
-  assert.deepEqual(items.map((x) => x.id), ['1', '2', '3', '4', '5']);
+  assert.deepEqual(items.map((x) => x.id), ['1', '2', '3', '4', '5', '6', '7', '8']);
+  assert.deepEqual(items.map((x) => x.rank), [1, 2, 3, 4, 5, 6, 7, 8]);
+});
+
+/* ───────────── v1.5.3: 하위 몰 수집량 확장 (나이키·SSG·현대Hmall·화해·지그재그·ABC마트·뉴발란스·신세계라이브쇼핑) ───────────── */
+
+test('v1.5.3 상한: 하위 몰 SITE_CAPS 가 늘었고 합계는 TOTAL_CAP(6,000) 이하 · 분할 파라미터 목록', () => {
+  const sum = Object.values(SITE_CAPS).reduce((a, b) => a + b, 0);
+  assert.ok(sum <= TOTAL_CAP, `${sum} <= ${TOTAL_CAP}`);
+  assert.ok(SITE_CAPS.nike >= 400 && SITE_CAPS.ssg >= 200 && SITE_CAPS.hmall >= 300 && SITE_CAPS.hwahae >= 200);
+  assert.ok(SITE_CAPS.zigzag >= 100 && SITE_CAPS.nbkorea >= 130 && SITE_CAPS.shinsegae >= 110);
+  assert.equal(capForSite('nike'), SITE_CAPS.nike);
+  assert.equal(capForSite('ssg'), SITE_CAPS.ssg);
+  assert.equal(capForSite('hmall'), SITE_CAPS.hmall);
+  assert.equal(capForSite('hwahae'), SITE_CAPS.hwahae);
+  assert.deepEqual(HWAHAE_RANKING_IDS, ['5102', '5104', '5178', '5223', '5297']);
+  assert.deepEqual(ZIGZAG_EXTRA_CATEGORIES, ['623', '560', '436', '547']);
+  assert.deepEqual(ABCMART_RANK_TABS.map(([tab, type, g]) => `${tab}/${type}/${g}`), ['R/V/', 'W/P/', 'M/P/', 'R/S/', 'R/V/10001', 'R/V/10002', 'R/V/10003']);
+  assert.equal(NIKE_MAX_PAGES, 4);
+  assert.equal(SSG_MAX_PAGES, 5);
+});
+
+test('v1.5.3 나이키 wall API 파서: productGroupings JSON → HTML __NEXT_DATA__ 과 같은 상품 모양', () => {
+  const items = parseNikeWall(fx('nike_wall.json'));
+  assert.equal(items.length, 5);
+  assert.equal(items[0].id, 'HQ4307-001');
+  assert.equal(items[0].brand, '나이키');
+  assert.equal(items[0].name, '나이키 마인드 001 남성 프리게임 뮬');
+  assert.equal(items[0].price, 119000);
+  assert.equal(items[0].originalPrice, null);
+  assert.equal(items[0].discountRate, 0);
+  assert.equal(items[0].siteCategory, '신발');
+  assert.match(items[0].image, /^https:\/\/static\.nike\.com\//);
+  assert.ok(items[0].url.startsWith('https://www.nike.com/kr/t/'));
   assert.deepEqual(items.map((x) => x.rank), [1, 2, 3, 4, 5]);
+  assert.deepEqual(parseNikeWall('not json'), []);
+  assert.deepEqual(parseNikeWall('{"productGroupings":[]}'), []);
+});
+
+test('v1.5.3 나이키 로더: wall API count=100 · pages.next 로 다음 페이지를 이어 받고 · 실패하면 HTML 폴백', async () => {
+  const wall = JSON.parse(fx('nike_wall.json'));
+  const calls = [];
+  const getTextFn = async (url, headers) => {
+    calls.push({ url, caller: headers['nike-api-caller-id'] });
+    if (url.startsWith('https://api.nike.com/discover/product_wall')) {
+      const anchor = new URL(url).searchParams.get('anchor');
+      const j = JSON.parse(JSON.stringify(wall));
+      if (anchor === '100') {
+        j.productGroupings.forEach((g) => g.products.forEach((p) => { p.productCode = `${p.productCode}B`; }));
+        j.pages = { next: null, totalPages: 1, totalResources: 10 };
+      } else {
+        j.pages.next = '/discover/product_wall/v1/marketplace/KR/language/ko/consumerChannelId/x?anchor=100&count=100';
+      }
+      return { status: 200, text: JSON.stringify(j) };
+    }
+    return { status: 200, text: fx('nike.html') };
+  };
+  const items = await loadNike({ getTextFn });
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((c) => c.caller === 'nike:dotcom:browse:wall.d'));
+  assert.equal(calls[0].url, NIKE_WALL_URL);
+  assert.ok(calls[0].url.includes('count=100') && calls[0].url.includes('anchor=0'));
+  assert.equal(calls[1].url, 'https://api.nike.com/discover/product_wall/v1/marketplace/KR/language/ko/consumerChannelId/x?anchor=100&count=100');
+  assert.equal(items.length, 10);
+  assert.equal(items[0].id, 'HQ4307-001');
+  assert.equal(items[5].id, 'HQ4307-001B');
+  assert.deepEqual(items.map((x) => x.rank), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  // wall API 실패 → 기존 HTML 폴백
+  const fb = [];
+  const fallback = await loadNike({ getTextFn: async (url) => { fb.push(url); return url.startsWith('https://api.nike.com') ? { status: 500, text: '' } : { status: 200, text: fx('nike.html') }; } });
+  assert.deepEqual(fb, [NIKE_WALL_URL, 'https://www.nike.com/kr/w/best-sellers-76m50']);
+  assert.ok(fallback.length >= 3);
+  assert.equal(fallback[0].url.startsWith('https://www.nike.com/'), true);
+});
+
+test('v1.5.3 SSG닷컴 frontapi area 파서: itemNm·displayPrc·strikeOutPrc·dispRankOrdr → 상품', () => {
+  const res = parseSsgArea(fx('ssg_area.json'));
+  assert.equal(res.items.length, 3);
+  assert.equal(res.items[0].id, '1000039045635');
+  assert.equal(res.items[0].rank, 41);
+  assert.equal(res.items[0].name, '소소한하루 양파');
+  assert.equal(res.items[0].price, 990);
+  assert.equal(res.items[0].originalPrice, null);
+  assert.equal(res.items[1].id, '1000632836194');
+  assert.equal(res.items[1].price, 3984);
+  assert.equal(res.items[1].originalPrice, 4980);
+  assert.equal(res.items[1].discountRate, 20);
+  assert.equal(res.items[2].brand, 'LG');
+  assert.equal(res.items[2].price, 686210);
+  assert.ok(res.items[2].url.startsWith('https://www.ssg.com/item/itemView.ssg?itemId='));
+  assert.ok(res.items[2].image.startsWith('https://sitem.ssgcdn.com/'));
+  assert.equal(res.state, '{}');
+  assert.deepEqual(parseSsgArea('not json'), { items: [], state: '{}' });
+});
+
+test('v1.5.3 SSG닷컴 로더: 랭킹 HTML + frontapi /v2/page/area 2~5페이지 POST · 메타 추출 · 실패 시 1페이지 유지', async () => {
+  const nextData = { props: { pageProps: { dehydratedState: { queries: [
+    { queryKey: ['moduleshop', 'fetchModuleShopPage', { path: 'pc/ranking', viewSiteNo: '6005' }], state: { data: { pages: [{ state: '{}', hasNext: false, areaList: [
+      [{ dataType: 'CORNR_AUTO_CATEGORY' }],
+      [{ dataType: 'CORNR_ITEM', pageId: '100000007532', pageSetId: '2', pageCmptId: '4', defaultAreaFilters: { dispCtgId: '5000016005' }, itemList: [
+        { itemId: '1000000000001', itemName: '첫 상품', brandName: '브랜드A', rankIndex: 1, reviewCount: '10', reviewScore: '4.5', itemImgUrl: 'https://sitem.ssgcdn.com/1.jpg', itemUrl: 'https://www.ssg.com/item/itemView.ssg?itemId=1000000000001', priceInfo: { rawPrimaryPrice: '10000', discountRate: '10%', strikeOutPrice: '11,111원' } },
+        { itemId: '1000000000002', itemName: '둘째 상품', brandName: '브랜드B', rankIndex: 2, reviewCount: '5', reviewScore: '4.8', itemImgUrl: 'https://sitem.ssgcdn.com/2.jpg', itemUrl: 'https://www.ssg.com/item/itemView.ssg?itemId=1000000000002', priceInfo: { rawPrimaryPrice: '20000', discountRate: '0%' } },
+      ] }],
+    ] }] } } },
+  ] } } } };
+  const html = `<html><body><script id="__NEXT_DATA__" type="application/json">${JSON.stringify(nextData)}</script></body></html>`;
+  const meta = ssgRankingMeta(html);
+  assert.deepEqual(meta, { pageId: '100000007532', pageSetId: '2', pageCmptId: '4', dispCtgId: '5000016005', state: '{}' });
+  assert.equal(ssgRankingMeta(fx('ssg.html')), null);
+  const calls = [];
+  const getTextFn = async (url, headers, method, body) => {
+    calls.push({ url, method, body: body ? JSON.parse(body) : null, referer: headers.Referer });
+    if (url === SSG_RANKING_URL) return { status: 200, text: html };
+    if (url === SSG_AREA_URL) return { status: 200, text: fx('ssg_area.json') };
+    return { status: 500, text: '' };
+  };
+  const items = await loadSsgPaged({ getTextFn });
+  assert.equal(calls[0].url, SSG_RANKING_URL);
+  assert.equal(calls[0].method, undefined);
+  // 2페이지: 새 3건 추가 · 3페이지: 같은 3건이라 중복 → 중단
+  assert.equal(calls.length, 3);
+  assert.equal(calls[1].method, 'POST');
+  assert.equal(calls[1].referer, SSG_RANKING_URL);
+  assert.equal(calls[1].body.common.viewSiteNo, '6005');
+  assert.equal(calls[1].body.params.page, '2');
+  assert.equal(calls[1].body.params.pageId, '100000007532');
+  assert.equal(calls[1].body.params.pageSetId, '2');
+  assert.equal(calls[1].body.params.pageCmptId, '4');
+  assert.equal(calls[1].body.params.dispCtgId, '5000016005');
+  assert.equal(calls[2].body.params.page, '3');
+  assert.deepEqual(items.map((x) => x.id), ['1000000000001', '1000000000002', '1000039045635', '1000632836194', '1000801680907']);
+  assert.deepEqual(items.map((x) => x.rank), [1, 2, 3, 4, 5]);
+  // area 2페이지 실패 → 1페이지 2건 유지
+  const onlyFirst = await loadSsgPaged({ getTextFn: async (url) => (url === SSG_RANKING_URL ? { status: 200, text: html } : { status: 500, text: '' }) });
+  assert.equal(onlyFirst.length, 2);
+  // 메타가 없는 HTML(기존 픽스처) → parseSsg 결과만
+  const noMeta = await loadSsgPaged({ getTextFn: async () => ({ status: 200, text: fx('ssg.html') }) });
+  assert.equal(noMeta.length, 3);
+});
+
+test('v1.5.3 현대Hmall 주간베스트 API 파서·로더: bestList → 상품 · 실패 시 searchSectItem HTML 폴백', async () => {
+  const items = parseHmallBest(fx('hmall_best.json'));
+  assert.equal(items.length, 3);
+  assert.equal(items[0].id, '2244844792');
+  assert.ok(items[0].name.includes('양말세트'));
+  assert.equal(items[0].price, 9900);
+  assert.equal(items[0].brand, '할인바이할인');
+  assert.equal(items[0].image, 'https://image.hmall.com/static/7/4/84/44/2244844792_0.jpg');
+  assert.equal(items[0].url, 'https://www.hmall.com/md/pda/itemPtc?slitmCd=2244844792');
+  assert.deepEqual(items.map((x) => x.rank), [1, 2, 3]);
+  assert.deepEqual(parseHmallBest('not json'), []);
+  const seen = [];
+  const ok = await loadHmallBest({ getTextFn: async (url) => { seen.push(url); return { status: 200, text: fx('hmall_best.json') }; } });
+  assert.deepEqual(seen, [HMALL_BEST_URL]);
+  assert.equal(ok.length, 3);
+  const fb = [];
+  const fallback = await loadHmallBest({ getTextFn: async (url) => { fb.push(url); return url === HMALL_BEST_URL ? { status: 500, text: '' } : { status: 200, text: fx('hmall.html') }; } });
+  assert.equal(fb.length, 2);
+  assert.ok(fallback.length >= 3);
+  assert.ok(fallback[0].url.startsWith('https://www.hmall.com/md/pda/itemPtc?slitmCd='));
+});
+
+test('v1.5.3 화해 랭킹 분할 로더: ranking detail 5개를 차례로 호출 · 중복 제거 · 실패한 카테고리는 건너뜀', async () => {
+  const base = JSON.parse(fx('hwahae_5104.json'));
+  const calls = [];
+  const getTextFn = async (url) => {
+    calls.push(url);
+    const id = url.match(/rankings\/(\d+)\/details/)[1];
+    if (id === '5223') return { status: 500, text: '' }; // 이 카테고리만 실패 → 건너뜀
+    const j = JSON.parse(JSON.stringify(base));
+    j.data.details.forEach((d, i) => { d.product.id = 800000 + HWAHAE_RANKING_IDS.indexOf(id) * 10 + i; });
+    if (id === '5104') j.data.details[0].product.id = 800000; // 5102 첫 상품과 겹침 → 중복 제거
+    return { status: 200, text: JSON.stringify(j) };
+  };
+  const items = await loadHwahaePaged({ getTextFn });
+  assert.equal(calls.length, 5);
+  assert.deepEqual(calls.map((u) => u.match(/rankings\/(\d+)/)[1]), HWAHAE_RANKING_IDS);
+  assert.ok(calls.every((u) => u.includes('page=1&page_size=50')));
+  assert.equal(items.length, 11); // 3건 × 4성공 = 12 − 중복 1건
+  assert.equal(new Set(items.map((x) => x.id)).size, 11);
+  assert.deepEqual(items.map((x) => x.rank), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  // 첫 요청(5102 전체)이 실패하면 던진다 → SITES 화해 로더가 HTML 폴백
+  await assert.rejects(() => loadHwahaePaged({ getTextFn: async () => ({ status: 500, text: '' }) }));
 });

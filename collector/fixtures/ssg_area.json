@@ -1,0 +1,87 @@
+{
+ "cacheStatus": "NOT_STORED",
+ "resultCode": "200",
+ "resultMsg": "SUCCESS",
+ "data": {
+  "state": "{}",
+  "areaList": [
+   [
+    {
+     "dataType": "CORNR_ITEM",
+     "unitType": "IMG_ITEM",
+     "pageId": "100000007532",
+     "pageSetId": "2",
+     "pageCmptId": "4",
+     "dispCtgId": "5000016005",
+     "hasNext": true,
+     "hasMorePage": "true",
+     "itemList": [
+      {
+       "itemId": "1000039045635",
+       "itemNm": "소소한하루 양파",
+       "displayPrc": "990",
+       "strikeOutPrc": "",
+       "brandNm": "",
+       "dispRankOrdr": "41",
+       "itemImgUrl": "https://sitem.ssgcdn.com/35/56/04/item/1000039045635_i1_500.jpg",
+       "itemLnkd": "https://www.ssg.com/item/itemView.ssg?itemId=1000039045635&siteNo=6001&salestrNo=2037",
+       "priceInfo": {
+        "raw": {
+         "displayPrc": "990",
+         "displayPrcYn": "Y",
+         "discountRate": "",
+         "monthUsgFeeTxt": "",
+         "dealItemYn": "N",
+         "tildeDispYn": "N",
+         "rentalItemYn": "N"
+        }
+       }
+      },
+      {
+       "itemId": "1000632836194",
+       "itemNm": "수제망 햇양파 (1.8kg내외/망)",
+       "displayPrc": "3984",
+       "strikeOutPrc": "4980",
+       "brandNm": "",
+       "dispRankOrdr": "42",
+       "itemImgUrl": "https://sitem.ssgcdn.com/94/61/83/item/1000632836194_i1_500.jpg",
+       "itemLnkd": "https://www.ssg.com/item/itemView.ssg?itemId=1000632836194&siteNo=7009&salestrNo=2551",
+       "priceInfo": {
+        "raw": {
+         "displayPrc": "3984",
+         "displayPrcYn": "Y",
+         "discountRate": "20",
+         "monthUsgFeeTxt": "",
+         "dealItemYn": "N",
+         "tildeDispYn": "N",
+         "rentalItemYn": "N"
+        }
+       }
+      },
+      {
+       "itemId": "1000801680907",
+       "itemNm": "TS][LG전자 직영] LG 코드제로 오브제컬렉션 A9 청소기 AX920BWE-  ",
+       "displayPrc": "686210",
+       "strikeOutPrc": "868050",
+       "brandNm": "LG",
+       "dispRankOrdr": "43",
+       "itemImgUrl": "https://sitem.ssgcdn.com/07/09/68/item/1000801680907_i1_500.jpg",
+       "itemLnkd": "https://www.ssg.com/item/itemView.ssg?itemId=1000801680907&siteNo=6009&salestrNo=1004",
+       "priceInfo": {
+        "raw": {
+         "displayPrc": "686210",
+         "displayPrcYn": "Y",
+         "discountRate": "20",
+         "monthUsgFeeTxt": "",
+         "dealItemYn": "N",
+         "tildeDispYn": "N",
+         "rentalItemYn": "N"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  ]
+ }
+}
