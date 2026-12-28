@@ -14,6 +14,8 @@
 // v1.5.2: QA 3건 — 하단 독 큰 글씨(1.5~2배) 대응(clamp·flex·≥1.8배 아이콘 전용 html.font-x2) · 테마 전환 시 color-scheme 명시 · 와이드 화면 시트 최대 680px 중앙 · ?v=152
 // v1.6.0: 손맛 패치 10선 — 시트 드래그·닫힘 애니 · press 90ms/hover 격리 · iOS 스크롤 잠금·검색 16px · 카드 진입 다이어트·탭 슬라이드 · PTR · 스크롤 연동 크롬(--sy·hd-collapsed·dock.is-down) · 오프라인 배너·캐시 선렌더 · 햅틱/뒤로가기 훅 · ?v=160
 // v1.6.1: apple-design 물리 규칙 — ① 시트 관성 투영(project) + 릴리즈 속도 이어받기 ② 닫힘·복귀 중 재드래그(인터럽트, m42 현재 Y에서 점프 0) ③ pointerdown 즉시 눌림(.is-pressing) · ?v=161
+// v1.6.1 (2026-12-28): GA4 측정 ID G-8LJZ5KRG9P 활성화 — analytics.js(웹·앱 웹뷰 공통 · platform 파라미터 · Vercel Insights 꺼둠 유지) + 클릭 이벤트(mall_click·cat_click·brand_click·product_click·sort_click·quick_click·tab_click·save_click·share_click·theme_click) · ?v=162
+import { initAnalytics, trackMallClick, trackCatClick, trackBrandClick, trackProductClick, trackSortClick, trackQuickClick, trackTabClick, trackSaveClick, trackShareClick, trackThemeClick } from './analytics.js?v=162';
 
 const APP_VERSION = '1.6.1';
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -1818,6 +1820,7 @@ function toggleBrandKey(key) {
   haptic('selection');
   const i = state.brands.indexOf(key);
   if (i >= 0) state.brands.splice(i, 1); else state.brands.push(key);
+  trackBrandClick(key, { on: state.brands.includes(key), via: 'chip' });
   state.limit = PAGE;
   saveSession();
   render();
@@ -1912,12 +1915,13 @@ function closeCatSheet(vy) {
 }
 
 // 카테고리 선택 → 랭킹 탭으로 이동해 그 분류만 보여 준다 (소분류·아우터 세부유형 포함)
-function applySelection(macro, sub = '', type = '', { scroll = true } = {}) {
+function applySelection(macro, sub = '', type = '', { scroll = true, via = '' } = {}) {
   if (!MACRO_LABEL[macro]) macro = 'all';
   if (macro === 'all' || !(SUB_ORDER[macro] || []).includes(sub)) sub = '';
   if (!(macro === 'apparel' && sub === 'outer' && TYPE_LABEL[type])) type = '';
   const changed = state.macro !== macro || state.sub !== sub || state.type !== type;
   if (changed) haptic('selection');
+  if (via) trackCatClick(macro, sub, type, { via });
   state.macro = macro; state.sub = sub; state.type = type;
   state.limit = PAGE;
   const moved = state.view !== 'rank';
@@ -2049,6 +2053,7 @@ function toggleSave(id) {
   const i = state.saved.indexOf(id);
   if (i >= 0) { state.saved.splice(i, 1); toast('저장을 취소했어요'); }
   else { state.saved.unshift(id); toast('저장했어요 · 저장함에서 다시 볼 수 있어요'); }
+  { const p = productIndex.get(id); if (p) trackSaveClick(p, state.saved.includes(id)); }
   lsSet(LS.saved, state.saved);
   updateHeaderStats();
   if (state.view === 'saved') renderSaved(); else updateSaveButtons(id);
@@ -2066,6 +2071,7 @@ function recordRecent(id) {
 async function shareProduct(id) {
   const p = productIndex.get(id);
   if (!p) return;
+  trackShareClick(p);
   const title = '오늘의쇼핑';
   const text = `${p.brand ? p.brand + ' ' : ''}${p.name} · ${won(p.price)} (${p.siteName})`;
   if (navigator.share) {
@@ -2403,7 +2409,7 @@ function onSwipeEnd(e) {
 
 // 스와이프로 품목 이동 — 칩을 누른 것과 똑같이 동작
 function switchSelectionBySwipe(target) {
-  applySelection(target.macro, target.sub || '', target.type || '', { scroll: false });
+  applySelection(target.macro, target.sub || '', target.type || '', { scroll: false, via: 'swipe' });
   const chip = $('#macroChips .chip.is-on') || $('#subChips .subchip.is-on');
   if (chip) chip.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
   const feedEl = $('#feed');
@@ -2683,26 +2689,26 @@ function bindEvents() {
   $('#macroChips').addEventListener('click', (e) => {
     const chip = e.target.closest('.chip');
     if (!chip) return;
-    applySelection(chip.dataset.macro, '', '');
+    applySelection(chip.dataset.macro, '', '', { via: 'chip' });
     requestAnimationFrame(() => chip.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }));
   });
-  $('#allChip').addEventListener('click', () => applySelection('all', '', ''));
+  $('#allChip').addEventListener('click', () => applySelection('all', '', '', { via: 'all_chip' }));
 
   // 소분류 칩 (2번째 줄 · 아우터 세부유형 포함)
   $('#subChips').addEventListener('click', (e) => {
     const chip = e.target.closest('.subchip');
     if (!chip) return;
-    if (chip.hasAttribute('data-sub-back')) { applySelection(state.macro, '', ''); return; }
+    if (chip.hasAttribute('data-sub-back')) { applySelection(state.macro, '', '', { via: 'subchip' }); return; }
     const sub = chip.dataset.sub || '';
     const type = chip.dataset.type || '';
     if (state.macro === 'apparel' && sub === 'outer') {
       // '아우터 전체'(type='')면 아우터로, 유형 칩은 같은 유형을 다시 누르면 해제
       const nextType = type && state.type === type ? '' : type;
-      applySelection('apparel', 'outer', nextType);
+      applySelection('apparel', 'outer', nextType, { via: 'subchip' });
       return;
     }
     // 같은 소분류를 다시 누르면 해제(대분류 전체)
-    applySelection(state.macro, state.sub === sub ? '' : sub, '');
+    applySelection(state.macro, state.sub === sub ? '' : sub, '', { via: 'subchip' });
   });
 
   // 브랜드 칩 (3번째 줄) — 토글 · 여러 개 동시 선택
@@ -2726,6 +2732,7 @@ function bindEvents() {
     const counts = brandCountsLive();
     if (!(counts.get(key) > 0)) { toast('이 카테고리에는 해당 브랜드 상품이 없어요'); return; }
     if (brandDraft.has(key)) brandDraft.delete(key); else brandDraft.add(key);
+    trackBrandClick(key, { on: brandDraft.has(key), via: 'sheet' });
     renderBrandSheet();
   });
   $('#brandSearch').addEventListener('input', () => { brandSheetLimit = BRAND_SHEET_PAGE; renderBrandSheet(); });
@@ -2756,11 +2763,12 @@ function bindEvents() {
     if (!b) return;
     haptic('selection');
     state.sort = b.dataset.sort;
+    trackSortClick(state.sort);
     lsSet(LS.sort, state.sort);
     state.limit = PAGE;
     render();
-  });  $('#hotChip').addEventListener('click', () => { haptic('impact'); state.hot = !state.hot; state.limit = PAGE; render(); });
-  $('#crossChip').addEventListener('click', () => { haptic('impact'); state.cross = !state.cross; state.limit = PAGE; render(); });
+  });  $('#hotChip').addEventListener('click', () => { haptic('impact'); state.hot = !state.hot; trackQuickClick('hot', state.hot); state.limit = PAGE; render(); });
+  $('#crossChip').addEventListener('click', () => { haptic('impact'); state.cross = !state.cross; trackQuickClick('cross', state.cross); state.limit = PAGE; render(); });
 
   // 쇼핑몰 시트
   $('#mallSheetBtn').addEventListener('click', openMallSheet);
@@ -2769,6 +2777,7 @@ function bindEvents() {
   $('#mallResetBtn').addEventListener('click', () => {
     haptic('impact');
     state.malls = [];
+    trackMallClick('all', { on: true, via: 'reset' });
     lsSet(LS.malls, state.malls);
     state.limit = PAGE;
     renderMallSheet();
@@ -2785,6 +2794,7 @@ function bindEvents() {
       const i = state.malls.indexOf(id);
       if (i >= 0) state.malls.splice(i, 1); else state.malls.push(id);
     }
+    trackMallClick(id, { on: id === 'all' ? true : state.malls.includes(id), via: 'sheet' });
     lsSet(LS.malls, state.malls);
     state.limit = PAGE;
     renderMallSheet();
@@ -2807,7 +2817,7 @@ function bindEvents() {
     const btn = e.target.closest('[data-sheet-macro]');
     if (!btn) return;
     closeCatSheet();
-    applySelection(btn.dataset.sheetMacro, btn.dataset.sheetSub || '', btn.dataset.sheetType || '');
+    applySelection(btn.dataset.sheetMacro, btn.dataset.sheetSub || '', btn.dataset.sheetType || '', { via: 'sheet' });
   });
   $('#catSheet').addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeCatSheet();
@@ -2817,6 +2827,7 @@ function bindEvents() {
   $('#tabbar').addEventListener('click', (e) => {
     const tab = e.target.closest('.tab');
     if (!tab) return;
+    trackTabClick(tab.dataset.tab);
     if (tab.dataset.tab === 'category') {
       if ($('#catSheet').hidden) openCatSheet(); else closeCatSheet();
       return;
@@ -2864,6 +2875,7 @@ function bindEvents() {
     if (th) {
       haptic('selection');
       state.themePref = th.dataset.themeOpt;
+      trackThemeClick(state.themePref);
       lsSet(LS.theme, state.themePref);
       applyTheme();
       renderSettings();
@@ -2874,6 +2886,7 @@ function bindEvents() {
     if (open) {
       const id = open.dataset.open;
       const p = productIndex.get(id);
+      if (p) trackProductClick(p, { via: open.closest('.hero-link') ? 'hero' : (state.view === 'saved' ? 'saved' : 'card') });
       // N곳 인기(교차) 상품은 바로 튕기지 않고 몰별 가격 비교 시트를 먼저 연다
       if (p && (p.crossCount || 1) >= 2 && offersByProduct.has(id)) {
         e.preventDefault();
@@ -2892,7 +2905,7 @@ function bindEvents() {
     const rm = e.target.closest('[data-tray-remove]');
     if (rm) { e.preventDefault(); toggleTray(rm.dataset.trayRemove); return; }
     const go = e.target.closest('[data-open]');
-    if (go) recordRecent(go.dataset.open); // 바로가기: 새 탭 이동은 기본 동작
+    if (go) { recordRecent(go.dataset.open); const p = productIndex.get(go.dataset.open); if (p) trackProductClick(p, { via: 'tray' }); } // 바로가기: 새 탭 이동은 기본 동작
   });
 
   // 롱프레스(380ms) — 카드를 길게 누르면 빠른 비교 트레이에 담기/빼기
@@ -2923,7 +2936,7 @@ function bindEvents() {
   $('#cmpSheet').addEventListener('click', (e) => {
     if (e.target === e.currentTarget) { closeCompareSheet(); return; }
     const go = e.target.closest('[data-open]');
-    if (go) { recordRecent(go.dataset.open); closeCompareSheet(); } // 바로가기: 새 탭 이동은 기본 동작
+    if (go) { recordRecent(go.dataset.open); const p = productIndex.get(go.dataset.open); if (p) trackProductClick(p, { via: 'compare' }); closeCompareSheet(); } // 바로가기: 새 탭 이동은 기본 동작
   });
 
   // ↑/↓ 유리 버튼
@@ -2969,6 +2982,8 @@ function boot() {
   if (!Array.isArray(state.saved)) state.saved = [];
   if (!Array.isArray(state.recent)) state.recent = [];
   if (!Array.isArray(state.malls)) state.malls = [];
+  // v1.6.1 — 방문·클릭 통계(GA4 · 웹·앱 웹뷰 공통 · platform 파라미터 · 실패해도 앱 동작에 영향 0)
+  initAnalytics();
   applyTheme();
   detectFontScale();
   window.addEventListener('resize', detectFontScale, { passive: true });
