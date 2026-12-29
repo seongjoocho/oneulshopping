@@ -15,9 +15,10 @@
 // v1.6.0: 손맛 패치 10선 — 시트 드래그·닫힘 애니 · press 90ms/hover 격리 · iOS 스크롤 잠금·검색 16px · 카드 진입 다이어트·탭 슬라이드 · PTR · 스크롤 연동 크롬(--sy·hd-collapsed·dock.is-down) · 오프라인 배너·캐시 선렌더 · 햅틱/뒤로가기 훅 · ?v=160
 // v1.6.1: apple-design 물리 규칙 — ① 시트 관성 투영(project) + 릴리즈 속도 이어받기 ② 닫힘·복귀 중 재드래그(인터럽트, m42 현재 Y에서 점프 0) ③ pointerdown 즉시 눌림(.is-pressing) · ?v=161
 // v1.6.1 (2026-12-28): GA4 측정 ID G-8LJZ5KRG9P 활성화 — analytics.js(웹·앱 웹뷰 공통 · platform 파라미터 · Vercel Insights 꺼둠 유지) + 클릭 이벤트(mall_click·cat_click·brand_click·product_click·sort_click·quick_click·tab_click·save_click·share_click·theme_click) · ?v=162
+// v1.6.2 (2026-12-29): 첫 설치 1회 0.8초 미니 오프닝 — 3:4 카드 4장이 아래→위로 겹쳐 쌓여 「오쇼」 워드마크로 수렴 · 로딩 병렬 · 데이터 준비 시 조기 크로스페이드 · 탭 즉시 스킵 · 캐시/재방문 생략 · reduced-motion 150ms 페이드 · ?splash=1 · ?v=163
 import { initAnalytics, trackMallClick, trackCatClick, trackBrandClick, trackProductClick, trackSortClick, trackQuickClick, trackTabClick, trackSaveClick, trackShareClick, trackThemeClick } from './analytics.js?v=162';
 
-const APP_VERSION = '1.6.1';
+const APP_VERSION = '1.6.2';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -77,6 +78,8 @@ const SWIPE_TRIGGER = 56;
 const SWIPE_VELOCITY = 0.45;
 const LS = { saved: 'osho.saved.v1', recent: 'osho.recent.v1', theme: 'osho.theme.v1', sort: 'osho.sort.v1', malls: 'osho.malls.v1', feedCache: 'osho.feed.cache.v1' };
 const SS = { sess: 'osho.sess.v1' };
+const SPLASH_KEY = 'oneulshopping.splash.seen.v1';   // v1.6.2 — 첫 설치 1회 미니 오프닝(영구 1회 · 오탑의 세션 1회와 다름)
+const NATIVE_FEED_CACHE_KEY = 'oneulshopping.native.feed.v1';   // 네이티브 앱(1.1.0+)이 저장하는 랭킹 캐시
 
 const state = {
   view: 'rank', // rank | saved | settings
@@ -120,6 +123,7 @@ let bodyLocked = false;            // v1.6.0 — 시트 열림 중 body 고정 �
 let sheetScrollY = 0;              // 잠금 직전 scrollY (닫힘 후 즉시 복원)
 let offlineFromNative = false;     // 앱 브리지의 오프라인 신호
 let offlineFromFetch = false;      // 웹 원격 피드 실패 신호
+let splashCtl = null;              // v1.6.2 — 미니 오프닝 컨트롤러 ({ active, hide, markReady })
 let lastChromeY = 0;               // 스크롤 연동 크롬(--sy·hd-collapsed·dock.is-down)
 let chromeDown = 0;
 let chromeUp = 0;
@@ -2969,6 +2973,73 @@ function bindEvents() {
   });
 }
 
+/* ───────────── v1.6.2 첫 설치 1회 0.8초 미니 오프닝 ───────────── */
+/* 트리거: oneulshopping.splash.seen.v1 영구 1회 · 이미 캐시된 랭킹(feed 캐시)이 있으면 생략 · ?splash=1 강제 재생.
+   모션: 3:4 카드 4장 수렴 → 「오쇼」 워드마크(총 0.8초 이내) · 데이터 준비 시 즉시 크로스페이드 · 탭/클릭 즉시 스킵.
+   안전장치: 1.0초 fail-safe(JS + CSS) — 어떤 경우에도 1초 넘게 화면을 막지 않는다. */
+function splashHasCachedFeed() {
+  for (const key of [LS.feedCache, NATIVE_FEED_CACHE_KEY]) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      if (isFeedData(JSON.parse(raw))) return true;
+    } catch { /* 깨진 캐시·저장소 막힘은 캐시 없음으로 본다 */ }
+  }
+  return false;
+}
+
+function initSplash() {
+  const sp = $('#splash');
+  if (!sp) return null;
+  const forced = new URLSearchParams(location.search).get('splash') === '1';
+  let seen = false;
+  try { seen = localStorage.getItem(SPLASH_KEY) === '1'; } catch { /* 무시 */ }
+  const hasCache = splashHasCachedFeed();
+
+  // 이미 본 적이 있거나, 기존 설치에 랭킹 캐시가 있으면 오프닝 없이 바로 그리드로
+  if (!forced && (seen || hasCache)) {
+    if (!seen && hasCache) { try { localStorage.setItem(SPLASH_KEY, '1'); } catch { /* 무시 */ } }
+    sp.remove();
+    return null;
+  }
+
+  const reduced = reducedMotion();
+  let hiding = false;
+  let removed = false;
+  let autoTimer = 0;
+  let failSafeTimer = 0;
+  let takeTimer = 0;
+  const markSeen = () => { try { localStorage.setItem(SPLASH_KEY, '1'); } catch { /* 무시 */ } };
+  markSeen();   // 표시하는 순간 1회 소진(중간 종료·새로고침에도 다시 안 뜸)
+  if (reduced) sp.classList.add('is-reduced');
+
+  const remove = () => {
+    if (removed) return;
+    removed = true;
+    clearTimeout(autoTimer); clearTimeout(failSafeTimer); clearTimeout(takeTimer);
+    sp.remove();
+  };
+  const hide = () => {
+    if (hiding || removed) return;
+    hiding = true;
+    markSeen();   // 탭/클릭 즉시 스킵 · 자동 종료 · 데이터 준비 종료 모두 저장
+    sp.classList.add('is-hiding');   // pointer-events:none 즉시 해제 → 아래 그리드 조작 가능
+    clearTimeout(autoTimer); clearTimeout(failSafeTimer);
+    takeTimer = setTimeout(remove, reduced ? 150 : 160);
+  };
+
+  // 탭/클릭 즉시 스킵 (pointerdown 이 터치·마우스를 가장 빠르게 잡는다)
+  sp.addEventListener('pointerdown', hide, { once: true, passive: true });
+  sp.addEventListener('click', hide, { once: true });
+
+  // 자동 종료: 카드 수렴·워드마크가 모두 끝나는 0.8초(모션 최소화는 더 짧게) + 160ms 크로스페이드
+  autoTimer = setTimeout(hide, reduced ? 560 : 800);
+  // 하드 fail-safe: 어떤 이유로든 1.0초가 되면 DOM 에서 즉시 제거
+  failSafeTimer = setTimeout(() => { hide(); remove(); }, 980);
+
+  return { active: true, hide, markReady: hide };
+}
+
 /* ───────────── 시작 ───────────── */
 
 function boot() {
@@ -2985,6 +3056,7 @@ function boot() {
   // v1.6.1 — 방문·클릭 통계(GA4 · 웹·앱 웹뷰 공통 · platform 파라미터 · 실패해도 앱 동작에 영향 0)
   initAnalytics();
   applyTheme();
+  splashCtl = initSplash();   // v1.6.2 — 첫 설치 1회 미니 오프닝(뒤에서 bootFeed 가 같은 프레임에 병렬 시작)
   detectFontScale();
   window.addEventListener('resize', detectFontScale, { passive: true });
   window.addEventListener('orientationchange', detectFontScale, { passive: true });
@@ -3022,6 +3094,7 @@ async function bootFeed() {
       if (!linked && restored > 0) requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, restored)));
       onScroll();
       earlyDone = true;
+      splashCtl?.markReady();   // v1.6.2 — 데이터가 먼저 준비되면 0.8초를 기다리지 않고 크로스페이드 종료
     }
   } catch (err) {
     console.warn('[오늘의쇼핑] 캐시 선렌더 실패', err);
@@ -3051,12 +3124,14 @@ async function bootFeed() {
     }
     onScroll();
     updateOfflineBanner();
+    splashCtl?.markReady();   // v1.6.2 — 그리드 준비 완료 → 오프닝 크로스페이드 종료
   } catch (err) {
     if (!earlyDone) {
       $('#feed').innerHTML = `<div class="empty"><span class="empty-ico" aria-hidden="true">📡</span><strong>목록을 불러오지 못했어요</strong>잠시 뒤 다시 시도해 주세요.<div style="margin-top:14px"><button class="btn-primary" type="button" style="flex:none;padding:0 20px;height:44px" onclick="location.reload()">다시 불러오기</button></div></div>`;
       $('#statLine').textContent = '불러오기 실패';
     }
     updateOfflineBanner();
+    splashCtl?.markReady();   // v1.6.2 — 실패 화면도 가리지 않게 오프닝 종료
   }
 }
 

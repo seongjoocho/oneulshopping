@@ -28,9 +28,26 @@
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="preload" href="./fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin>
-  <link rel="stylesheet" href="./css/styles.css?v=161">
+  <link rel="stylesheet" href="./css/styles.css?v=163">
 </head>
 <body>
+  <!-- v1.6.2 — 첫 설치 1회 0.8초 미니 오프닝 (3:4 카드 4장 → 「오쇼」 워드마크 수렴 · 로딩 병렬 · 탭 스킵 · 캐시 생략) -->
+  <div class="splash" id="splash" aria-hidden="true">
+    <div class="splash-stage">
+      <div class="sp-cards">
+        <span class="sp-card sp-c1"><i class="sp-photo"></i><i class="sp-cap"></i></span>
+        <span class="sp-card sp-c2"><i class="sp-photo"></i><i class="sp-cap"></i></span>
+        <span class="sp-card sp-c3"><i class="sp-photo"></i><i class="sp-cap"></i></span>
+        <span class="sp-card sp-c4"><i class="sp-photo"></i><i class="sp-cap"></i></span>
+      </div>
+      <div class="sp-lockup">
+        <div class="sp-mark">오쇼</div>
+        <div class="sp-title">오늘의쇼핑</div>
+        <div class="sp-sub">22개 몰 인기상품 한눈에</div>
+      </div>
+    </div>
+  </div>
+
   <div class="app" id="app">
     <!-- ───────── 헤더 ───────── -->
     <header class="header" id="header">
@@ -247,6 +264,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=162"></script>
+  <script type="module" src="./js/app.js?v=163"></script>
 </body>
 </html>
