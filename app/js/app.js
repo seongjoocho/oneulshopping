@@ -16,6 +16,7 @@
 // v1.6.1: apple-design 물리 규칙 — ① 시트 관성 투영(project) + 릴리즈 속도 이어받기 ② 닫힘·복귀 중 재드래그(인터럽트, m42 현재 Y에서 점프 0) ③ pointerdown 즉시 눌림(.is-pressing) · ?v=161
 // v1.6.1 (2026-12-28): GA4 측정 ID G-8LJZ5KRG9P 활성화 — analytics.js(웹·앱 웹뷰 공통 · platform 파라미터 · Vercel Insights 꺼둠 유지) + 클릭 이벤트(mall_click·cat_click·brand_click·product_click·sort_click·quick_click·tab_click·save_click·share_click·theme_click) · ?v=162
 // v1.6.2 (2026-12-29): 첫 설치 1회 0.8초 미니 오프닝 — 3:4 카드 4장이 아래→위로 겹쳐 쌓여 「오쇼」 워드마크로 수렴 · 로딩 병렬 · 데이터 준비 시 조기 크로스페이드 · 탭 즉시 스킵 · 캐시/재방문 생략 · reduced-motion 150ms 페이드 · ?splash=1 · ?v=163
+// v1.7 (2026-12-30): 교차 이동 리본 — 오늘의탑 28곳 최신화 · 앱(os-app)에서도 표시 · iOS 앱은 App Store 상품 페이지로 분기(native.js) · ?v=165
 // v1.6.3 (2026-12-29): QA 통합 패치 — [P0] 오프닝 스킵 클릭스루 차단(pointerdown 취소 + 160ms 뒤 pointer-events 해제 + 400ms 클릭 가드) · [P1] 라이트 런치스크린(#F5F5F7)과 맞춘 라이트 기본 오프닝(다크 모드에서만 #0B0E16) · reduced-motion 자동 종료 150ms 일치 · 첫 로딩 Promise.any 경합(feed raw · main raw · ./data/feed.json 중 먼저 성공 즉시 표시 → 더 최신 피드 도착 시 교체) · 오탑 리본 25곳 · ?v=164
 import { initAnalytics, trackMallClick, trackCatClick, trackBrandClick, trackProductClick, trackSortClick, trackQuickClick, trackTabClick, trackSaveClick, trackShareClick, trackThemeClick } from './analytics.js?v=162';
 

@@ -1861,8 +1861,10 @@ html[data-theme="dark"] .cross-ribbon { background: var(--card); box-shadow: 0 0
 @media (min-width: 1024px) {
   .cross-wrap { padding: 14px 28px 0; }
 }
-/* 네이티브 앱(os-app)은 외부 링크 브리지 밖의 교차 프로모를 띄우지 않는다 (native.js 는 data-open·약관 링크만 가로챔) */
-html.os-app .cross-wrap { display: none; }
+/* v1.7 — 네이티브 앱(os-app)에서도 교차 프로모 필을 표시한다.
+   앱에서는 native.js 가 a[data-cross-link] 클릭을 가로채 iOS 는 App Store 상품 페이지를 시스템으로 열고(window.open),
+   Android·웹은 웹으로 연다 (href 자체도 iOS 앱에서 App Store URL 로 분기) */
+html.os-app .cross-wrap { display: flex; }
 
 /* ───────────────────────── v1.5.0 2단 카테고리 · 브랜드 필터 ───────────────────────── */
 

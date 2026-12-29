@@ -133,6 +133,27 @@ async function openLink(href) {
   }
 }
 
+/* ───────── v1.7 교차 프로모(오늘의탑) — 앱에서는 iOS 만 App Store 상품 페이지로 ─────────
+   · iOS: href 를 apps.apple.com 상품 페이지로 바꾸고, 탭하면 window.open('_blank') →
+     Capacitor iOS 가 UIApplication.shared.open 으로 넘겨 시스템이 App Store 앱(「열기/받기」)을 바로 연다
+   · Android: 오늘의탑 Android 버전은 아직 스토어 출시 전이라 웹으로 연다 (openLink)
+   · 웹: href 그대로 (oneultop.vercel.app · ?utm_source=oneulshopping&utm_medium=cross_ribbon) */
+const CROSS_STORE_URL = 'https://apps.apple.com/kr/app/id6851751349';
+function initCrossRibbon() {
+  if (platform !== 'ios') return;
+  const ribbon = document.getElementById('crossRibbon');
+  if (ribbon) ribbon.href = CROSS_STORE_URL;
+}
+function openCrossLink(href) {
+  if (platform === 'ios') {
+    try {
+      window.open(href, '_blank'); // Capacitor iOS: createWebViewWith → UIApplication.shared.open → App Store 앱
+      return;
+    } catch (err) { console.warn('[오늘의쇼핑] App Store 열기 실패, 링크로 폴백', err); }
+  }
+  openLink(href);
+}
+
 /* app.js 의 #feed 클릭 핸들러가 '최근 본 상품'을 기록할 수 있도록 a[data-open] 클릭은 전파를 막지 않습니다. */
 document.addEventListener('click', (e) => {
   const target = e.target instanceof Element ? e.target : null;
@@ -140,6 +161,12 @@ document.addEventListener('click', (e) => {
   if (target.closest('[data-os-privacy-options]')) {
     e.preventDefault();
     showPrivacyOptions().catch((err) => console.warn('[오늘의쇼핑] 광고 설정 열기 실패', err));
+    return;
+  }
+  const cross = target.closest('a[data-cross-link]');
+  if (cross) {
+    e.preventDefault();
+    openCrossLink(cross.href);
     return;
   }
   const open = target.closest('a[data-open]');
@@ -226,6 +253,7 @@ function handleBack() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  initCrossRibbon();
   const feedEl = document.getElementById('feed');
   let scheduled = false;
   const schedule = () => {
