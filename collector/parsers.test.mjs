@@ -19,7 +19,7 @@ import {
   parseNikeWall, loadNike, NIKE_WALL_URL, NIKE_MAX_PAGES, ssgRankingMeta, parseSsgArea, loadSsgPaged,
   SSG_RANKING_URL, SSG_AREA_URL, SSG_MAX_PAGES, parseHmallBest, loadHmallBest, HMALL_BEST_URL,
   loadHwahaePaged, HWAHAE_RANKING_IDS,
-  loadNbkoreaPaged, isNbkoreaOverseasBlock,
+  loadNbkoreaPaged, isNbkoreaOverseasBlock, decodeHtmlEntities,
 } from './collect.mjs';
 import { classify, visibleCategories, CATEGORY_IDS } from './classify.mjs';
 import {
@@ -294,6 +294,33 @@ test('auction: EUC-KR(ks_c_5601-1987) 본문을 디코드해야 한글이 깨지
   // UTF-8 로 잘못 디코드했을 때와 다른 한글 (깨짐 방지 회귀)
   const wrong = decodeBody(bytes, 'text/html; charset=utf-8');
   assert.ok(!parseAuction(wrong).some((x) => x.name === items[0].name));
+});
+
+/* ───────────── v1.6.3: HTML 엔티티 디코딩 보강 ───────────── */
+
+test('v1.6.3 decodeHtmlEntities: named 기본 · &#숫자; · &#xhex; (옥션 &#183; → ·)', () => {
+  assert.equal(decodeHtmlEntities('A &amp; B &lt;c&gt; &quot;d&quot; &#39;e&#x27; &apos;f&apos;'), 'A & B <c> "d" \'e\' \'f\'');
+  assert.equal(decodeHtmlEntities('나이키 &#183; 에어포스'), '나이키 · 에어포스');
+  assert.equal(decodeHtmlEntities('&middot; &hellip; &ndash; &mdash; &nbsp;x &frasl;'), '· … – —  x /');
+  assert.equal(decodeHtmlEntities('&#x2013; &#8211; &#x1F600;'), '– – 😀');
+  // 이중 인코딩은 한 번만 풀린다(알 수 없는 엔티티·범위 밖 코드는 그대로)
+  assert.equal(decodeHtmlEntities('&amp;lt; &amp;quot;'), '&lt; &quot;');
+  assert.equal(decodeHtmlEntities('&unknown; &#0; &#x110000; &#99999999;'), '&unknown; &#0; &#x110000; &#99999999;');
+  assert.equal(decodeHtmlEntities(''), '');
+  assert.equal(decodeHtmlEntities(null), '');
+});
+
+test('v1.6.3 auction: 상품명 안의 &#183; 같은 숫자 엔티티도 사람이 읽는 글자로 나온다', () => {
+  const html = `<ul class="list__best-items"><li class="box_best-item-wrap" data-id="A1">
+<div class="rank">1</div>
+<h4 class="text__item-title"><a href="#">나이키 &#183; 에어포스 &amp; 더블 &#x27;테스트&#39;</a></h4>
+<strong class="text__normal-price">99,000</strong>
+<img src="//image.auction.co.kr/a.jpg">
+</li></ul>`;
+  const items = parseAuction(html);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].name, "나이키 · 에어포스 & 더블 '테스트'");
+  assert.equal(items[0].image, 'https://image.auction.co.kr/a.jpg');
 });
 
 test('v1.3.1: 신규 7곳이 SITES 에 들어 있다 (전체 22곳은 아래 v1.4 테스트)', () => {

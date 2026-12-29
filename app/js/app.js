@@ -1,9 +1,9 @@
-// 오늘의쇼핑(오쇼) v1.6.1 — 프론트엔드 (무의존성 ES 모듈)
+// 오늘의쇼핑(오쇼) v1.6.3 — 프론트엔드 (무의존성 ES 모듈)
 // 데이터: 배포본은 GitHub feed 브랜치의 최신 app/data/feed.json(GitHub raw)과 main 브랜치 raw 를 함께 받아 generatedAt 이 더 최신인 쪽을 쓴다 — 둘 다 실패하면 ./data/feed.json 폴백 (수집기가 60분마다 갱신)
 // v1.2: 히어로 수동 스와이프 캐러셀(3장) · 3:4 사진 카드 그리드 · 2단 카테고리 시트
 // v1.2.1: 히어로 1번 슬라이드 상품은 그리드에서 제외(2위부터) · 1개뿐이면 1위 그대로
 // v1.3: 급상승 배지·정렬(직전 수집 대비 몰 안 순위) · 최저가·N몰 라벨 · 롱프레스 빠른 비교 트레이 · 좌우 스와이프 품목 이동 · 카테고리 시트에서 기타 분리
-// v1.3.1: 쇼핑몰 14곳 → 21곳 (EQL · GS샵 · 신세계라이브쇼핑 · 뉴발란스 · 코오롱몰 · 폴더 · 옥션) — 몰 개수 문구는 feed.json 기준으로 자동
+// v1.3.1: 쇼핑몰 확장 (EQL · GS샵 · 신세계라이브쇼핑 · 뉴발란스 · 코오롱몰 · 폴더 · 옥션 추가) — 몰 개수 문구는 feed.json 기준으로 자동
 // v1.3.2: 피드를 GitHub raw 라이브로 읽기 — 피드만 바뀐 커밋은 Vercel 재배포를 건너뛰어(app/vercel.json ignoreCommand)도 항상 최신 · 로컬(localhost)·오프라인·원격 실패 시 ./data/feed.json 폴백
 // v1.3.3: 자동 수집 커밋을 전용 feed 브랜치로 분리(Vercel 자동 배포 꺼짐 — app/vercel.json git.deploymentEnabled.feed=false → 배포 한도 소모 0) · 배포본은 feed raw 와 main raw 중 generatedAt 이 더 최신인 피드를 사용(갤럭시북이 아직 main 에 푸시해도 옛 피드로 안 굳음)
 // v1.4.0: 22번째 쇼핑몰 지그재그 추가(수집기 전용 변경 · 화면은 feed.json 기준으로 자동) — 해외 IP 에서는 지그재그가 200 0B 라 건너뛰고 직전 목록 유지
@@ -16,9 +16,10 @@
 // v1.6.1: apple-design 물리 규칙 — ① 시트 관성 투영(project) + 릴리즈 속도 이어받기 ② 닫힘·복귀 중 재드래그(인터럽트, m42 현재 Y에서 점프 0) ③ pointerdown 즉시 눌림(.is-pressing) · ?v=161
 // v1.6.1 (2026-12-28): GA4 측정 ID G-8LJZ5KRG9P 활성화 — analytics.js(웹·앱 웹뷰 공통 · platform 파라미터 · Vercel Insights 꺼둠 유지) + 클릭 이벤트(mall_click·cat_click·brand_click·product_click·sort_click·quick_click·tab_click·save_click·share_click·theme_click) · ?v=162
 // v1.6.2 (2026-12-29): 첫 설치 1회 0.8초 미니 오프닝 — 3:4 카드 4장이 아래→위로 겹쳐 쌓여 「오쇼」 워드마크로 수렴 · 로딩 병렬 · 데이터 준비 시 조기 크로스페이드 · 탭 즉시 스킵 · 캐시/재방문 생략 · reduced-motion 150ms 페이드 · ?splash=1 · ?v=163
+// v1.6.3 (2026-12-29): QA 통합 패치 — [P0] 오프닝 스킵 클릭스루 차단(pointerdown 취소 + 160ms 뒤 pointer-events 해제 + 400ms 클릭 가드) · [P1] 라이트 런치스크린(#F5F5F7)과 맞춘 라이트 기본 오프닝(다크 모드에서만 #0B0E16) · reduced-motion 자동 종료 150ms 일치 · 첫 로딩 Promise.any 경합(feed raw · main raw · ./data/feed.json 중 먼저 성공 즉시 표시 → 더 최신 피드 도착 시 교체) · 오탑 리본 25곳 · ?v=164
 import { initAnalytics, trackMallClick, trackCatClick, trackBrandClick, trackProductClick, trackSortClick, trackQuickClick, trackTabClick, trackSaveClick, trackShareClick, trackThemeClick } from './analytics.js?v=162';
 
-const APP_VERSION = '1.6.2';
+const APP_VERSION = '1.6.3';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -608,23 +609,45 @@ async function fetchFeedJson(url, timeoutMs = 0) {
   }
 }
 
-async function fetchFeed() {
+// v1.6.3 — 첫 로딩 가속: feed raw · main raw · 같은 사이트 ./data/feed.json 을 동시에 출발시켜
+// Promise.any 로 "먼저 성공·유효 파싱된 쪽"을 즉시 그린다(한쪽 404·실패해도 나머지가 이어받는다).
+// 경쟁에서 진 쪽이 더 최신(generatedAtMs)이면 onBetter 로 교체해 신선도는 그대로 지킨다.
+function anyValidFeed(promises) {
+  if (typeof Promise.any === 'function') return Promise.any(promises);
+  return Promise.allSettled(promises).then((rs) => {
+    const ok = rs.find((r) => r.status === 'fulfilled');
+    if (ok) return ok.value;
+    throw new Error('모든 피드 소스 실패');
+  });
+}
+
+async function fetchFeed(onBetter) {
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
   if (!isLocalDev() && !isNativeApp() && !offline) {
     const v = feedCacheBust();
-    const settled = await Promise.allSettled([
-      fetchFeedJson(`${FEED_URL_REMOTE_FEED}?v=${v}`, FEED_REMOTE_TIMEOUT_MS),
-      fetchFeedJson(`${FEED_URL_REMOTE_MAIN}?v=${v}`, FEED_REMOTE_TIMEOUT_MS),
-    ]);
-    const ok = settled
-      .map((r, i) => (r.status === 'fulfilled' && r.value.products.length
-        ? { data: r.value, branch: i === 0 ? 'feed' : 'main' } : null))
-      .filter(Boolean);
-    if (ok.length) {
+    const jobs = [
+      { branch: 'feed', url: `${FEED_URL_REMOTE_FEED}?v=${v}`, timeout: FEED_REMOTE_TIMEOUT_MS },
+      { branch: 'main', url: `${FEED_URL_REMOTE_MAIN}?v=${v}`, timeout: FEED_REMOTE_TIMEOUT_MS },
+      { branch: 'site', url: FEED_URL_LOCAL, timeout: FEED_REMOTE_TIMEOUT_MS },
+    ];
+    const raced = jobs.map((job) => fetchFeedJson(job.url, job.timeout).then((data) => {
+      if (!isFeedData(data)) throw new Error('빈 피드');
+      return { data, branch: job.branch, source: job.branch === 'site' ? 'site' : 'remote' };
+    }));
+    try {
+      const first = await anyValidFeed(raced);
       offlineFromFetch = false;
       updateOfflineBanner();
-      ok.sort((a, b) => feedTimeMs(b.data) - feedTimeMs(a.data));   // 최신 피드 우선 (같으면 feed)
-      return { data: ok[0].data, source: 'remote', branch: ok[0].branch };
+      // 나머지 경쟁자도 끝까지 보고, 더 최신 피드가 있으면 조용히 교체(신선도 유지)
+      Promise.allSettled(raced).then((settled) => {
+        const ok = settled.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+        ok.sort((a, b) => feedTimeMs(b.data) - feedTimeMs(a.data));   // 최신 피드 우선 (같으면 먼저 도착한 쪽)
+        const best = ok[0];
+        if (best && best !== first && feedTimeMs(best.data) > feedTimeMs(first.data)) onBetter?.(best);
+      });
+      return { data: first.data, source: first.source, branch: first.branch };
+    } catch {
+      // 경쟁한 세 곳 모두 실패 → 아래 로컬 폴백 경로로
     }
     offlineFromFetch = true;   // v1.6.0 — 원격 모두 실패 → 오프라인 배너
     updateOfflineBanner();
@@ -664,12 +687,22 @@ function applyFeedData(data, source = 'local', branch = 'local') {
 }
 
 async function loadFeed(silent = false) {
-  const { data, source, branch } = await fetchFeed();
+  const { data, source, branch } = await fetchFeed(upgradeFeed);
   const trayBefore = state.tray.length;
   applyFeedData(data, source, branch);
   if (!isNativeApp()) lsSet(LS.feedCache, data);   // v1.6.0 — 다음 콜드스타트 선렌더용 (앱은 native 캐시가 따로 있음)
   if (!silent || trayBefore !== state.tray.length) renderTray();
   if (!silent) render();
+}
+
+/** v1.6.3 — Promise.any 경쟁에서 이긴 피드가 먼저 그려진 뒤, 더 최신 피드가 도착하면 조용히 교체 */
+function upgradeFeed(best) {
+  if (!best || !isFeedData(best.data)) return;
+  applyFeedData(best.data, best.source, best.branch);
+  if (!isNativeApp()) lsSet(LS.feedCache, best.data);
+  renderChips();
+  render();
+  renderTray();
 }
 
 let refreshing = false;
@@ -1286,7 +1319,7 @@ function updateHeaderStats() {
   const stale = Date.now() - feed.generatedAtMs > 90 * 60 * 1000;
   const wide = window.matchMedia('(min-width: 680px)').matches;
   const total = Number(t.products || 0).toLocaleString();
-  // 모바일은 한 줄에 꼭 맞게 짧게 (예: "1,443건 · 21곳 · 23:06"), 넓은 화면은 자세히
+  // 모바일은 한 줄에 꼭 맞게 짧게 (예: "1,443건 · 22곳 · 23:06"), 넓은 화면은 자세히
   const parts = wide
     ? [`${total}개 상품`, `${t.sitesOk ?? 0}곳`, `${kstHM(feed.generatedAtMs)} 갱신`, '약 1시간마다']
     : [`${total}건`, `${t.sitesOk ?? 0}곳`, kstHM(feed.generatedAtMs)];
@@ -3013,27 +3046,44 @@ function initSplash() {
   markSeen();   // 표시하는 순간 1회 소진(중간 종료·새로고침에도 다시 안 뜸)
   if (reduced) sp.classList.add('is-reduced');
 
+  let clickGuardUntil = 0;
+  // v1.6.3 [P0] — 오프닝이 떠 있는 동안(스킵 크로스페이드 160ms 포함) 합성 click 이 뒤 그리드·헤더에 닿지 않게 캡처 단계에서 차단
+  const clickGuard = (e) => {
+    if (Date.now() < clickGuardUntil) { e.preventDefault(); e.stopImmediatePropagation(); }
+  };
+  document.addEventListener('click', clickGuard, true);
+
   const remove = () => {
     if (removed) return;
     removed = true;
     clearTimeout(autoTimer); clearTimeout(failSafeTimer); clearTimeout(takeTimer);
+    document.removeEventListener('click', clickGuard, true);
+    sp.classList.add('is-take');   // v1.6.3 — DOM 에서 빼기 직전에야 pointer-events:none
     sp.remove();
   };
   const hide = () => {
     if (hiding || removed) return;
     hiding = true;
     markSeen();   // 탭/클릭 즉시 스킵 · 자동 종료 · 데이터 준비 종료 모두 저장
-    sp.classList.add('is-hiding');   // pointer-events:none 즉시 해제 → 아래 그리드 조작 가능
+    clickGuardUntil = Date.now() + 400;   // v1.6.3 — 크로스페이드 뒤에 오는 합성 click 차단
+    // v1.6.3 — pointer-events:none 을 즉시 걸지 않는다: 160ms 크로스페이드 동안 이 레이어가 뒤 그리드 클릭을 막고, DOM 제거와 함께 사라진다
+    sp.classList.add('is-hiding');
     clearTimeout(autoTimer); clearTimeout(failSafeTimer);
     takeTimer = setTimeout(remove, reduced ? 150 : 160);
   };
 
-  // 탭/클릭 즉시 스킵 (pointerdown 이 터치·마우스를 가장 빠르게 잡는다)
-  sp.addEventListener('pointerdown', hide, { once: true, passive: true });
-  sp.addEventListener('click', hide, { once: true });
+  // v1.6.3 [P0] 탭/클릭 즉시 스킵 — pointerdown 을 취소·전파 차단해 같은 제스처의 합성 click 이 뒤로 새지 않게 한다
+  const skip = (e) => {
+    if (e.cancelable) e.preventDefault();
+    e.stopPropagation();
+    clickGuardUntil = Date.now() + 400;
+    hide();
+  };
+  sp.addEventListener('pointerdown', skip, { once: true, passive: false });
+  sp.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); clickGuardUntil = Date.now() + 400; hide(); }, { once: true });
 
-  // 자동 종료: 카드 수렴·워드마크가 모두 끝나는 0.8초(모션 최소화는 더 짧게) + 160ms 크로스페이드
-  autoTimer = setTimeout(hide, reduced ? 560 : 800);
+  // 자동 종료: 카드 수렴·워드마크가 모두 끝나는 0.8초(모션 최소화는 150ms) + 160ms 크로스페이드
+  autoTimer = setTimeout(hide, reduced ? 150 : 800);
   // 하드 fail-safe: 어떤 이유로든 1.0초가 되면 DOM 에서 즉시 제거
   failSafeTimer = setTimeout(() => { hide(); remove(); }, 980);
 
@@ -3078,8 +3128,11 @@ async function bootFeed() {
   let earlyDone = false;
   let linked = false;
   let restored = 0;
+  // v1.6.3 — 선렌더 스냅샷과 원격 경합(fetchFeed 의 Promise.any)을 같은 프레임에 동시 출발
+  const feedPromise = fetchFeed(upgradeFeed);
   try {
-    const early = await preloadFeedSnapshot();
+    // 둘 중 먼저 유효하게 돌아온 쪽으로 바로 그린다(원격이 먼저면 선렌더는 건너뛴다 — 옛 스냅샷이 최신 피드를 덮지 않게)
+    const early = await Promise.race([preloadFeedSnapshot().catch(() => null), feedPromise.then(() => null, () => null)]);
     if (early) {
       applyFeedData(early, 'cache', 'cache');
       restored = restoreSession();
@@ -3100,7 +3153,7 @@ async function bootFeed() {
     console.warn('[오늘의쇼핑] 캐시 선렌더 실패', err);
   }
   try {
-    const { data, source, branch } = await fetchFeed();
+    const { data, source, branch } = await feedPromise;
     applyFeedData(data, source, branch);
     if (!isNativeApp()) lsSet(LS.feedCache, data);   // v1.6.0 — 다음 콜드스타트 선렌더용
     if (!earlyDone) {

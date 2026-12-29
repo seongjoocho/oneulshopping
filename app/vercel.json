@@ -4,5 +4,8 @@
     "deploymentEnabled": {
       "feed": false
     }
-  }
+  },
+  "rewrites": [
+    { "source": "/manifest.webmanifest", "destination": "/manifest.json" }
+  ]
 }

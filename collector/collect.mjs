@@ -24,14 +24,33 @@ const TIMEOUT_MS = 25000;
 /* ───────────── 공통 유틸 ───────────── */
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const decodeEntities = (s) => String(s || '')
-  .replace(/&nbsp;/g, ' ')
-  .replace(/&amp;/g, '&')
-  .replace(/&lt;/g, '<')
-  .replace(/&gt;/g, '>')
-  .replace(/&quot;/g, '"')
-  .replace(/&#0?39;|&#x27;/gi, "'")
-  .replace(/&frasl;/g, '/');
+/* v1.6.3 — HTML 엔티티 디코딩 보강: named 기본 + `&#숫자;` · `&#xhex;` (옥션 `&#183;` → `·` 등).
+   한 번만 디코드해 `&amp;lt;` 같은 이중 인코딩이 `<` 로 풀려 태그처럼 보이는 일을 막는다. */
+export function decodeHtmlEntities(s) {
+  return String(s ?? '').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, ent) => {
+    if (ent[0] === '#') {
+      const hex = ent[1] === 'x' || ent[1] === 'X';
+      const code = parseInt(hex ? ent.slice(2) : ent.slice(1), hex ? 16 : 10);
+      if (!Number.isFinite(code) || code <= 0 || code > 0x10FFFF) return m;
+      try { return String.fromCodePoint(code); } catch { return m; }
+    }
+    switch (ent.toLowerCase()) {
+      case 'nbsp': return ' ';
+      case 'amp': return '&';
+      case 'lt': return '<';
+      case 'gt': return '>';
+      case 'quot': return '"';
+      case 'apos': return "'";
+      case 'middot': return '·';
+      case 'frasl': return '/';
+      case 'hellip': return '…';
+      case 'ndash': return '–';
+      case 'mdash': return '—';
+      default: return m;
+    }
+  });
+}
+const decodeEntities = decodeHtmlEntities;
 const stripTags = (s) => decodeEntities(String(s || '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
 const toNum = (v) => {
   if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
