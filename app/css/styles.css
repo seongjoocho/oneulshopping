@@ -2199,3 +2199,88 @@ html[data-theme="dark"] .splash {
   .splash.is-reduced .sp-sub { animation: os-sp-reduced 150ms ease both !important; }
   .splash.is-reduced { transition: opacity 150ms ease, visibility 150ms ease !important; }
 }
+
+/* ───────────────────────── v1.7.2 앱스토어 리뷰 유도 ───────────────────────── */
+.review-sec { padding-bottom: 18px; }
+.review-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 46px;
+  padding: 0 16px;
+  border-radius: 14px;
+  background: var(--card-2);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  transition: transform 140ms var(--spring), background 160ms ease;
+}
+.review-link:active { transform: scale(0.985); background: var(--card-3); }
+.review-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.review-prompt {
+  position: fixed;
+  left: 50%;
+  bottom: calc(96px + env(safe-area-inset-bottom));
+  transform: translate(-50%, 14px);
+  z-index: 58;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  width: min(430px, calc(100% - 28px));
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--glass-line);
+  border-radius: 20px;
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(26px) saturate(1.8);
+  backdrop-filter: blur(26px) saturate(1.8);
+  box-shadow: var(--shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 280ms ease, transform 380ms var(--spring);
+}
+.review-prompt.is-on { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.review-prompt-head { display: flex; align-items: center; gap: 9px; flex: 1 1 190px; min-width: 0; }
+.review-prompt-star {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-size: 14px;
+}
+.review-prompt-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.review-prompt-copy strong { font-size: 13px; font-weight: 750; letter-spacing: -0.02em; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review-prompt-copy span { font-size: 11.5px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review-prompt-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; margin-left: auto; }
+.review-prompt-later { height: 34px; padding: 0 9px; border: 0; border-radius: 10px; background: transparent; color: var(--mute); font-size: 12px; font-weight: 600; }
+.review-prompt-go {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+html[data-theme="dark"] .review-prompt-go { color: #0B0E16; }
+.review-prompt-later:active, .review-prompt-go:active { transform: scale(0.96); }
+.review-prompt-later:focus-visible, .review-prompt-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 앱스토어(Apple)가 아닌 Android 앱에서는 앱스토어 리뷰 안내를 숨긴다 */
+.os-platform-android .review-sec,
+.os-platform-android .review-prompt { display: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .review-link, .review-prompt { transition-duration: 0.001s !important; }
+}

@@ -18,6 +18,7 @@
 // v1.6.2 (2026-12-29): 첫 설치 1회 0.8초 미니 오프닝 — 3:4 카드 4장이 아래→위로 겹쳐 쌓여 「오쇼」 워드마크로 수렴 · 로딩 병렬 · 데이터 준비 시 조기 크로스페이드 · 탭 즉시 스킵 · 캐시/재방문 생략 · reduced-motion 150ms 페이드 · ?splash=1 · ?v=163
 // v1.7 (2026-12-30): 교차 이동 리본 — 오늘의탑 28곳 최신화 · 앱(os-app)에서도 표시 · iOS 앱은 App Store 상품 페이지로 분기(native.js) · ?v=165
 // v1.7.1 (2026-12-30): QA 통합 패치 — 원격 피드 타임아웃 12초 · fallback 성공 포함 정상 로드 시 오프라인 배너/이전 목록 해제 · 상단 '이전 목록' 90분→3시간 · 모바일 교차 리본 '· 28곳' 유지 · p.sheet-desc word-break: keep-all · ?v=166
+// v1.7.2 (2026-12-30): 1.3.2 통합 패치 — 이미지 로딩 안전망(loading=eager · complete/naturalWidth 체크 · error 1회 재시도) · 앱스토어 리뷰 유도(설정 링크 + 3번째 방문·저장 1회/조회 10회 1회 배너) · ?v=167
 // v1.6.3 (2026-12-29): QA 통합 패치 — [P0] 오프닝 스킵 클릭스루 차단(pointerdown 취소 + 160ms 뒤 pointer-events 해제 + 400ms 클릭 가드) · [P1] 라이트 런치스크린(#F5F5F7)과 맞춘 라이트 기본 오프닝(다크 모드에서만 #0B0E16) · reduced-motion 자동 종료 150ms 일치 · 첫 로딩 Promise.any 경합(feed raw · main raw · ./data/feed.json 중 먼저 성공 즉시 표시 → 더 최신 피드 도착 시 교체) · 오탑 리본 25곳 · ?v=164
 import { initAnalytics, trackMallClick, trackCatClick, trackBrandClick, trackProductClick, trackSortClick, trackQuickClick, trackTabClick, trackSaveClick, trackShareClick, trackThemeClick } from './analytics.js?v=162';
 
@@ -83,6 +84,8 @@ const LS = { saved: 'osho.saved.v1', recent: 'osho.recent.v1', theme: 'osho.them
 const SS = { sess: 'osho.sess.v1' };
 const SPLASH_KEY = 'oneulshopping.splash.seen.v1';   // v1.6.2 — 첫 설치 1회 미니 오프닝(영구 1회 · 오탑의 세션 1회와 다름)
 const NATIVE_FEED_CACHE_KEY = 'oneulshopping.native.feed.v1';   // 네이티브 앱(1.1.0+)이 저장하는 랭킹 캐시
+const REVIEW_KEY = 'osho.review.prompt.v1';   // v1.7.2 — 앱스토어 리뷰 유도 1회 가드
+const REVIEW_URL = 'https://apps.apple.com/kr/app/id6851916770?action=write-review';
 
 const state = {
   view: 'rank', // rank | saved | settings
@@ -131,6 +134,8 @@ let lastChromeY = 0;               // 스크롤 연동 크롬(--sy·hd-collapsed
 let chromeDown = 0;
 let chromeUp = 0;
 let scrollRaf = 0;
+let reviewRec = null;              // v1.7.2 — { visits, saves, views, shown, shownAt, action }
+let reviewPromptActive = false;    // 지금 배너가 보이는 상태(딱 1회 표시 후 reviewRec.shown=true)
 const CARD_STAGGER_MAX = 8;        // v1.6.0 — 첫 8장만 24ms 스태거(cardIn 0.2s), 나머지는 즉시
 
 /* ───────────── 저장소 ───────────── */
@@ -852,43 +857,124 @@ const thumbObserver = ('IntersectionObserver' in window) ? new IntersectionObser
     if (!entry.isIntersecting) continue;
     const img = entry.target;
     thumbObserver.unobserve(img);
-    if (img.dataset.src) { img.src = img.dataset.src; delete img.dataset.src; }
+    if (img.dataset.src) loadThumbSrc(img);
   }
 }, { rootMargin: '600px 0px' }) : null;
 
+/* v1.7.2 — iOS WKWebView 이미지 로딩 안전망
+   · IntersectionObserver 가 src 를 넣은 뒤 load 이벤트가 유실돼도 complete·naturalWidth 로 마무리
+   · 첫 error 는 referrerpolicy 를 빼고 같은 URL 로 400ms 뒤 1회만 재시도 (data-retried 가드)
+   · loading="eager" + 위 체크로 lazy·async·observer 삼중 지연으로 회색 '오쇼'에 굳는 문제를 막는다 */
+function scheduleThumbChecks(img) {
+  if (!img || img.dataset.thumbDone === '1') return;
+  clearThumbChecks(img);
+  const check = () => { if (img.dataset.thumbDone !== '1') syncThumbState(img); };
+  const raf = (typeof requestAnimationFrame === 'function') ? requestAnimationFrame(check) : 0;
+  const t1 = setTimeout(check, 150);
+  const t2 = setTimeout(check, 1500);
+  img._thumbChecks = { raf, t1, t2 };
+}
+function clearThumbChecks(img) {
+  const c = img && img._thumbChecks;
+  if (!c) return;
+  if (c.raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(c.raf);
+  clearTimeout(c.t1); clearTimeout(c.t2);
+  img._thumbChecks = null;
+}
+function startThumbRetry(img) {
+  if (!img || img.dataset.retried === '1' || img.dataset.retrying === '1') return false;
+  const url = img._thumbUrl || img.getAttribute('src');
+  if (!url) return false;
+  img.dataset.retried = '1';
+  img.dataset.retrying = '1';
+  img.removeAttribute('referrerpolicy');   // cjonstyle 등 referrer 정책에 민감한 CDN 대비
+  img.parentElement?.classList.add('is-loading');
+  img._thumbRetryTimer = setTimeout(() => {
+    img._thumbRetryTimer = 0;
+    if (img.dataset.thumbDone === '1') return;
+    img.dataset.retrying = '0';
+    img._thumbUrl = url;
+    img.src = url;                          // 같은 URL · referrerpolicy 제거 후 1회 재시도
+    if (!syncThumbState(img)) scheduleThumbChecks(img);
+  }, 400);
+  return true;
+}
+function syncThumbState(img) {
+  if (!img || !img._thumbFinish || img.dataset.thumbDone === '1') return true;
+  // 성공 여부만 본다. 실패(error)는 error 리스너가 재시도 1회 후 is-broken 으로 마무리한다
+  // (DOM 에 붙기 전 complete=true·naturalWidth=0 인 상태를 실패로 오인해 불필요한 재시도를 하지 않는다)
+  if (img.complete && img.naturalWidth > 0) { img._thumbFinish(true); return true; }
+  return false;
+}
+function loadThumbSrc(img) {
+  const src = img.dataset.src;
+  if (!src) return;
+  delete img.dataset.src;
+  img._thumbUrl = src;
+  const frame = img.parentElement;
+  if (frame && img.dataset.thumbDone !== '1') {
+    frame.classList.remove('is-broken');
+    frame.classList.add('is-loading');
+  }
+  img.src = src;
+  if (!syncThumbState(img)) scheduleThumbChecks(img);
+}
 function wireThumbImg(img) {
+  if (img._thumbWired) return;
+  img._thumbWired = true;
   const frame = img.parentElement;
   const finish = (ok) => {
     if (!frame) return;
+    if (img.dataset.thumbDone === '1') return;   // 이미 성공한 이미지는 늦게 온 에러로 되돌리지 않는다
+    if (!ok) {
+      clearThumbChecks(img);
+      frame.classList.remove('is-loading');
+      frame.classList.remove('is-loaded', 'is-contain');
+      frame.classList.add('is-broken');
+      return;
+    }
+    img.dataset.thumbDone = '1';
+    img.dataset.retrying = '0';
+    clearThumbChecks(img);
     frame.classList.remove('is-loading');
-    if (!ok) { frame.classList.add('is-broken'); return; }
     frame.classList.remove('is-broken');
     frame.classList.add('is-loaded');
     // 누끼·식품·패키지·가로로 긴 이미지(가로/세로 > 1.25)는 잘리지 않게 contain 으로
     const w = img.naturalWidth, h = img.naturalHeight;
     frame.classList.toggle('is-contain', !!(w && h && w / h > 1.25));
   };
+  img._thumbFinish = finish;
   img.addEventListener('load', () => finish(true));
-  img.addEventListener('error', () => finish(false), { once: true });
+  img.addEventListener('error', () => {
+    if (img.dataset.thumbDone === '1') return;
+    if (img.dataset.retrying === '1') return;  // 400ms 재시도 대기 중 이전 요청의 에러는 무시
+    if (startThumbRetry(img)) return;
+    finish(false);
+  });
   if (img.dataset.src) {
+    img._thumbUrl = img.dataset.src;
     if (frame) frame.classList.add('is-loading');
     if (thumbObserver) thumbObserver.observe(img);
-    else { img.src = img.dataset.src; delete img.dataset.src; }
+    else loadThumbSrc(img);
   } else if (img.getAttribute('src')) {
-    if (img.complete && img.naturalWidth) finish(true);
-    else if (img.complete && !img.naturalWidth) finish(false);
-    else if (frame) frame.classList.add('is-loading');
+    img._thumbUrl = img.getAttribute('src');
+    if (img.complete && img.naturalWidth > 0) finish(true);
+    else {
+      if (frame) frame.classList.add('is-loading');
+      scheduleThumbChecks(img);
+    }
   }
 }
 
 // 이미 만들어 둔 카드가 정렬 전환으로 화면 상단에 올라오면 lazy 교차를 기다리지 않고 바로 src를 채운다
 function promoteThumbImg(img) {
+  img.loading = 'eager';
   if (img.dataset.src) {
     if (thumbObserver) thumbObserver.unobserve(img);
-    img.src = img.dataset.src;
-    delete img.dataset.src;
+    loadThumbSrc(img);
+  } else if (img.getAttribute('src') && img.dataset.thumbDone !== '1') {
+    scheduleThumbChecks(img);
   }
-  img.loading = 'eager';
 }
 
 /* ───────────── 히어로 캐러셀 (3장 · 수동 스와이프) ───────────── */
@@ -1079,10 +1165,9 @@ function cardHtml(p, n, eager = false) {
   const on = state.saved.includes(p.id);
   const disc = discHtml(p, 'card-disc');
   const srcAttr = eager ? `src="${esc(p.image)}"` : `data-src="${esc(p.image)}"`;
-  const loading = eager ? 'eager' : 'lazy';
   return `<article class="card" data-id="${esc(p.id)}">
     <a class="card-link" href="${esc(p.url)}" target="_blank" rel="noopener nofollow" data-open="${esc(p.id)}" aria-label="${esc(p.name)} ${(p.crossCount || 1) >= 2 ? '몰별 가격 비교 보기' : '원문 열기'}">
-      <span class="thumb card-media"><img ${srcAttr} alt="" loading="${loading}" decoding="async" referrerpolicy="no-referrer" draggable="false"><span class="thumb-fb" aria-hidden="true">오쇼</span><span class="rank-chip ${n <= 3 ? 'top' : ''}">${n}</span>${disc}</span>
+      <span class="thumb card-media"><img ${srcAttr} alt="" loading="eager" decoding="async" referrerpolicy="no-referrer" draggable="false"><span class="thumb-fb" aria-hidden="true">오쇼</span><span class="rank-chip ${n <= 3 ? 'top' : ''}">${n}</span>${disc}</span>
       <span class="card-body">
         <span class="card-mall">${esc(p.siteName)}</span>
         <span class="card-name">${esc(p.name)}</span>
@@ -1294,6 +1379,11 @@ function renderSettings() {
         <a class="link-pill" href="./privacy.html">개인정보처리방침</a>
         <a class="link-pill" href="./terms.html">이용약관</a>
       </div>
+    </section>
+
+    <section class="set-sec review-sec" aria-label="앱스토어 리뷰">
+      <h3 class="set-h">오늘의쇼핑이 도움이 되나요? <span class="set-h-sub">별점 한 줄이 큰 힘이 돼요</span></h3>
+      <a class="review-link" href="${REVIEW_URL}" target="_blank" rel="noopener" data-review-link>⭐ 앱스토어 리뷰 남기기</a>
     </section>
 
     <p class="foot-note">오늘의쇼핑 v${APP_VERSION} · ${esc(kstHM(s.generatedAtMs))} 갱신 (${esc(relTime(s.generatedAtMs))}) · 저장함과 최근 본 상품은 이 기기에만 저장돼요.</p>
@@ -2039,6 +2129,8 @@ function setView(view) {
   saveSession();
   window.scrollTo({ top: 0, behavior: 'auto' });
   render();
+  syncReviewPromptVisibility();
+  if (view === 'rank') setTimeout(maybeShowReviewPrompt, 300);
   if (changed) {
     haptic('selection');
     const prevIdx = TAB_INDEX[prevView] ?? 0;
@@ -2103,7 +2195,7 @@ function toggleSave(id) {
   haptic('success');
   const i = state.saved.indexOf(id);
   if (i >= 0) { state.saved.splice(i, 1); toast('저장을 취소했어요'); }
-  else { state.saved.unshift(id); toast('저장했어요 · 저장함에서 다시 볼 수 있어요'); }
+  else { state.saved.unshift(id); toast('저장했어요 · 저장함에서 다시 볼 수 있어요'); noteReviewSave(); }
   { const p = productIndex.get(id); if (p) trackSaveClick(p, state.saved.includes(id)); }
   lsSet(LS.saved, state.saved);
   updateHeaderStats();
@@ -2134,6 +2226,97 @@ async function shareProduct(id) {
   } catch {
     toast('공유를 열 수 없어요');
   }
+}
+
+/* ───────────── v1.7.2 앱스토어 리뷰 유도 (설정 링크 + 영구 1회 배너) ───────────── */
+
+function reviewIsAndroid() {
+  return document.documentElement.classList.contains('os-platform-android');
+}
+function loadReviewRec() {
+  const raw = lsGet(REVIEW_KEY, null);
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const num = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : 0);
+  return {
+    visits: num(r.visits),
+    saves: num(r.saves),
+    views: num(r.views),
+    shown: !!r.shown,
+    shownAt: num(r.shownAt),
+    action: typeof r.action === 'string' ? r.action : '',
+  };
+}
+function saveReviewRec() { if (reviewRec) lsSet(REVIEW_KEY, reviewRec); }
+function reviewEligible() {
+  if (!reviewRec || reviewRec.shown) return false;
+  return (reviewRec.visits >= 3 && reviewRec.saves >= 1) || reviewRec.views >= 10;
+}
+function noteReviewSave() {
+  if (!reviewRec || reviewRec.shown || reviewIsAndroid()) return;
+  reviewRec.saves += 1;
+  saveReviewRec();
+  maybeShowReviewPrompt();
+}
+function noteReviewView() {
+  if (!reviewRec || reviewRec.shown || reviewIsAndroid()) return;
+  reviewRec.views += 1;
+  saveReviewRec();
+  maybeShowReviewPrompt();
+}
+function syncReviewPromptVisibility() {
+  const box = $('#reviewPrompt');
+  if (!box) return;
+  const canShow = reviewPromptActive && state.view === 'rank';
+  if (!canShow) {
+    box.classList.remove('is-on');
+    box.hidden = true;
+    return;
+  }
+  if (box.hidden) {
+    box.hidden = false;
+    requestAnimationFrame(() => { if (reviewPromptActive && state.view === 'rank') box.classList.add('is-on'); });
+  }
+}
+function maybeShowReviewPrompt() {
+  if (!reviewEligible() || reviewIsAndroid() || state.view !== 'rank') return;
+  reviewRec.shown = true;
+  reviewRec.shownAt = Date.now();
+  saveReviewRec();
+  reviewPromptActive = true;
+  syncReviewPromptVisibility();
+}
+function dismissReviewPrompt(action) {
+  reviewPromptActive = false;
+  const box = $('#reviewPrompt');
+  if (box) { box.classList.remove('is-on'); box.hidden = true; }
+  if (reviewRec) { reviewRec.action = action || ''; saveReviewRec(); }
+}
+function initReviewPrompt() {
+  reviewRec = loadReviewRec();
+  if (reviewIsAndroid()) return;
+  if (!reviewRec.shown) {
+    reviewRec.visits += 1;   // 앱을 새로 열 때마다 1회 방문(영구 shown 이면 더 세지 않는다)
+    saveReviewRec();
+  }
+  const box = $('#reviewPrompt');
+  if (box) {
+    box.querySelectorAll('a[data-review-link]').forEach((a) => { a.href = REVIEW_URL; });
+    box.addEventListener('click', (e) => {
+      const t = e.target instanceof Element ? e.target : null;
+      if (!t) return;
+      if (t.closest('[data-review-later]')) {
+        haptic('selection');
+        dismissReviewPrompt('later');
+        toast('리뷰는 설정에서 언제든 남길 수 있어요');
+        return;
+      }
+      if (t.closest('a[data-review-link]')) {
+        haptic('impact');
+        dismissReviewPrompt('review');
+      }
+    });
+  }
+  setTimeout(maybeShowReviewPrompt, 900);
 }
 
 /* ───────────── 쇼핑몰 시트 ───────────── */
@@ -2937,6 +3120,7 @@ function bindEvents() {
     if (open) {
       const id = open.dataset.open;
       const p = productIndex.get(id);
+      noteReviewView();
       if (p) trackProductClick(p, { via: open.closest('.hero-link') ? 'hero' : (state.view === 'saved' ? 'saved' : 'card') });
       // N곳 인기(교차) 상품은 바로 튕기지 않고 몰별 가격 비교 시트를 먼저 연다
       if (p && (p.crossCount || 1) >= 2 && offersByProduct.has(id)) {
@@ -2956,7 +3140,7 @@ function bindEvents() {
     const rm = e.target.closest('[data-tray-remove]');
     if (rm) { e.preventDefault(); toggleTray(rm.dataset.trayRemove); return; }
     const go = e.target.closest('[data-open]');
-    if (go) { recordRecent(go.dataset.open); const p = productIndex.get(go.dataset.open); if (p) trackProductClick(p, { via: 'tray' }); } // 바로가기: 새 탭 이동은 기본 동작
+    if (go) { noteReviewView(); recordRecent(go.dataset.open); const p = productIndex.get(go.dataset.open); if (p) trackProductClick(p, { via: 'tray' }); } // 바로가기: 새 탭 이동은 기본 동작
   });
 
   // 롱프레스(380ms) — 카드를 길게 누르면 빠른 비교 트레이에 담기/빼기
@@ -2987,7 +3171,7 @@ function bindEvents() {
   $('#cmpSheet').addEventListener('click', (e) => {
     if (e.target === e.currentTarget) { closeCompareSheet(); return; }
     const go = e.target.closest('[data-open]');
-    if (go) { recordRecent(go.dataset.open); const p = productIndex.get(go.dataset.open); if (p) trackProductClick(p, { via: 'compare' }); closeCompareSheet(); } // 바로가기: 새 탭 이동은 기본 동작
+    if (go) { noteReviewView(); recordRecent(go.dataset.open); const p = productIndex.get(go.dataset.open); if (p) trackProductClick(p, { via: 'compare' }); closeCompareSheet(); } // 바로가기: 새 탭 이동은 기본 동작
   });
 
   // ↑/↓ 유리 버튼
@@ -3130,6 +3314,7 @@ function boot() {
   bindPullToRefresh();
   bindSheetDrag();
   bindPressFeedback();
+  initReviewPrompt();
 
   updateGuideLine();
   updateOfflineBanner();

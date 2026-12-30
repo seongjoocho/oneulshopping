@@ -13,6 +13,8 @@ const CONFIG = __APP_CONFIG__;
 const platform = Capacitor.getPlatform();
 const root = document.documentElement;
 root.classList.add('os-app');
+/* v1.7.2 — 앱스토어 리뷰 안내를 iOS 에서만 보여 주기 위한 플랫폼 표식(Android 앱은 CSS 로 숨김) */
+if (platform === 'ios' || platform === 'android') root.classList.add(`os-platform-${platform}`);
 
 /* ───────── 피드: 원격 최신본 + 오프라인 폴백 (app.js 의 fetch('./data/feed.json') 를 가로챕니다) ───────── */
 const webFetch = window.fetch.bind(window);
@@ -161,6 +163,19 @@ document.addEventListener('click', (e) => {
   if (target.closest('[data-os-privacy-options]')) {
     e.preventDefault();
     showPrivacyOptions().catch((err) => console.warn('[오늘의쇼핑] 광고 설정 열기 실패', err));
+    return;
+  }
+  /* v1.7.2 — 앱스토어 리뷰(쓰기 화면) 직행: iOS 앱에서는 시스템이 App Store 앱을 연다 */
+  const review = target.closest('a[data-review-link]');
+  if (review) {
+    e.preventDefault();
+    const url = review.href || 'https://apps.apple.com/kr/app/id6851916770?action=write-review';
+    try {
+      window.open(url, '_blank');
+    } catch (err) {
+      console.warn('[오늘의쇼핑] App Store 리뷰 열기 실패', err);
+      window.location.href = url;
+    }
     return;
   }
   const cross = target.closest('a[data-cross-link]');

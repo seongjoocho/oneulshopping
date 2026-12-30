@@ -28,7 +28,7 @@
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="preload" href="./fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin>
-  <link rel="stylesheet" href="./css/styles.css?v=166">
+  <link rel="stylesheet" href="./css/styles.css?v=167">
 </head>
 <body>
   <!-- v1.6.2 — 첫 설치 1회 0.8초 미니 오프닝 (3:4 카드 4장 → 「오쇼」 워드마크 수렴 · 로딩 병렬 · 탭 스킵 · 캐시 생략) -->
@@ -262,9 +262,24 @@
       <span class="swipe-pill next" id="swipeNext"></span>
     </div>
 
+    <!-- ───────── v1.7.2 앱스토어 리뷰 안내 (3번째 방문+저장 1회 또는 상품 10회 조회 후 영구 1회) ───────── -->
+    <div class="review-prompt" id="reviewPrompt" role="region" aria-label="앱스토어 리뷰 안내" hidden>
+      <div class="review-prompt-head">
+        <span class="review-prompt-star" aria-hidden="true">★</span>
+        <span class="review-prompt-copy">
+          <strong>오늘의쇼핑이 쓸모 있나요?</strong>
+          <span>짧은 별점 한 줄이 큰 힘이 돼요</span>
+        </span>
+      </div>
+      <div class="review-prompt-actions">
+        <button class="review-prompt-later" type="button" data-review-later>나중에</button>
+        <a class="review-prompt-go" href="https://apps.apple.com/kr/app/id6851916770?action=write-review" target="_blank" rel="noopener" data-review-link>리뷰 남기기</a>
+      </div>
+    </div>
+
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=166"></script>
+  <script type="module" src="./js/app.js?v=167"></script>
 </body>
 </html>
