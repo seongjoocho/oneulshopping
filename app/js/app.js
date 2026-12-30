@@ -19,6 +19,7 @@
 // v1.7 (2026-12-30): 교차 이동 리본 — 오늘의탑 28곳 최신화 · 앱(os-app)에서도 표시 · iOS 앱은 App Store 상품 페이지로 분기(native.js) · ?v=165
 // v1.7.1 (2026-12-30): QA 통합 패치 — 원격 피드 타임아웃 12초 · fallback 성공 포함 정상 로드 시 오프라인 배너/이전 목록 해제 · 상단 '이전 목록' 90분→3시간 · 모바일 교차 리본 '· 28곳' 유지 · p.sheet-desc word-break: keep-all · ?v=166
 // v1.7.2 (2026-12-30): 1.3.2 통합 패치 — 이미지 로딩 안전망(loading=eager · complete/naturalWidth 체크 · error 1회 재시도) · 앱스토어 리뷰 유도(설정 링크 + 3번째 방문·저장 1회/조회 10회 1회 배너) · ?v=167
+// v1.7.3 (2026-12-30): 1.3.2 이미지 4단 안전망 — 2차 referrerpolicy 제거 원본 재시도(retryStage=1) → 3차 wsrv.nl 프록시 480px webp 우회(retryStage=2 · dataset.origSrc 보관 · 이미 wsrv.nl이면 스킵) → 4차 is-broken 폴백 · ?v=168
 // v1.6.3 (2026-12-29): QA 통합 패치 — [P0] 오프닝 스킵 클릭스루 차단(pointerdown 취소 + 160ms 뒤 pointer-events 해제 + 400ms 클릭 가드) · [P1] 라이트 런치스크린(#F5F5F7)과 맞춘 라이트 기본 오프닝(다크 모드에서만 #0B0E16) · reduced-motion 자동 종료 150ms 일치 · 첫 로딩 Promise.any 경합(feed raw · main raw · ./data/feed.json 중 먼저 성공 즉시 표시 → 더 최신 피드 도착 시 교체) · 오탑 리본 25곳 · ?v=164
 import { initAnalytics, trackMallClick, trackCatClick, trackBrandClick, trackProductClick, trackSortClick, trackQuickClick, trackTabClick, trackSaveClick, trackShareClick, trackThemeClick } from './analytics.js?v=162';
 
@@ -861,10 +862,11 @@ const thumbObserver = ('IntersectionObserver' in window) ? new IntersectionObser
   }
 }, { rootMargin: '600px 0px' }) : null;
 
-/* v1.7.2 — iOS WKWebView 이미지 로딩 안전망
-   · IntersectionObserver 가 src 를 넣은 뒤 load 이벤트가 유실돼도 complete·naturalWidth 로 마무리
-   · 첫 error 는 referrerpolicy 를 빼고 같은 URL 로 400ms 뒤 1회만 재시도 (data-retried 가드)
-   · loading="eager" + 위 체크로 lazy·async·observer 삼중 지연으로 회색 '오쇼'에 굳는 문제를 막는다 */
+/* v1.7.2~1.7.3 — iOS WKWebView 4단 이미지 로딩 안전망 (data-retry-stage 가드 · 무한 루프 없음)
+   · 1차: 원본 URL — loading="eager" + rAF/150ms/1.5s complete·naturalWidth 재확인
+   · 2차 (retryStage='1'): 첫 error → referrerpolicy 제거 후 400ms 뒤 원본 URL 1회 재시도
+   · 3차 (retryStage='2'): 2차도 실패 → wsrv.nl 이미지 프록시(480px webp)로 우회 (원본은 dataset.origSrc, 이미 wsrv.nl이면 스킵)
+   · 4차: 3차마저 실패 → is-broken 처리 → 깔끔한 '오쇼' 폴백 아이콘 */
 function scheduleThumbChecks(img) {
   if (!img || img.dataset.thumbDone === '1') return;
   clearThumbChecks(img);
@@ -881,11 +883,29 @@ function clearThumbChecks(img) {
   clearTimeout(c.t1); clearTimeout(c.t2);
   img._thumbChecks = null;
 }
+const THUMB_PROXY_PREFIX = 'https://wsrv.nl/?url=';
+function isWsrvThumbUrl(url) {
+  return /^https?:\/\/(?:[^/]+\.)?wsrv\.nl\//i.test(url || '');
+}
+function thumbProxySrc(origUrl) {
+  return `${THUMB_PROXY_PREFIX}${encodeURIComponent(origUrl)}&w=480&output=webp`;
+}
+function origThumbSrc(img) {
+  if (!img) return '';
+  if (!img.dataset.origSrc) {
+    const u = img._thumbUrl || img.getAttribute('src');
+    if (u) img.dataset.origSrc = u;
+  }
+  return img.dataset.origSrc || '';
+}
 function startThumbRetry(img) {
-  if (!img || img.dataset.retried === '1' || img.dataset.retrying === '1') return false;
-  const url = img._thumbUrl || img.getAttribute('src');
+  if (!img || img.dataset.retrying === '1') return false;
+  if ((img.dataset.retryStage || '0') !== '0') return false;   // 2차는 1차 실패 뒤 딱 1회만
+  const url = origThumbSrc(img) || img._thumbUrl || img.getAttribute('src');
   if (!url) return false;
-  img.dataset.retried = '1';
+  img.dataset.origSrc = url;
+  img.dataset.retryStage = '1';
+  img.dataset.retried = '1';                // 이전 버전 가드 호환
   img.dataset.retrying = '1';
   img.removeAttribute('referrerpolicy');   // cjonstyle 등 referrer 정책에 민감한 CDN 대비
   img.parentElement?.classList.add('is-loading');
@@ -899,9 +919,23 @@ function startThumbRetry(img) {
   }, 400);
   return true;
 }
+function startThumbProxy(img) {
+  if (!img || img.dataset.retrying === '1') return false;
+  if ((img.dataset.retryStage || '0') !== '1') return false;   // 3차는 2차 실패 뒤 딱 1회만
+  const orig = origThumbSrc(img);
+  if (!orig || isWsrvThumbUrl(orig)) return false;             // 이미 wsrv.nl이면 다시 감싸지 않고 4차(is-broken)로
+  img.dataset.retryStage = '2';
+  img.removeAttribute('referrerpolicy');
+  const proxy = thumbProxySrc(orig);
+  img._thumbUrl = proxy;
+  img.parentElement?.classList.add('is-loading');
+  img.src = proxy;                          // wsrv.nl 프록시(480px webp) 우회
+  if (!syncThumbState(img)) scheduleThumbChecks(img);
+  return true;
+}
 function syncThumbState(img) {
   if (!img || !img._thumbFinish || img.dataset.thumbDone === '1') return true;
-  // 성공 여부만 본다. 실패(error)는 error 리스너가 재시도 1회 후 is-broken 으로 마무리한다
+  // 성공 여부만 본다. 실패(error)는 error 리스너가 2차 원본 재시도 → 3차 wsrv.nl → 4차 is-broken 으로 마무리한다
   // (DOM 에 붙기 전 complete=true·naturalWidth=0 인 상태를 실패로 오인해 불필요한 재시도를 하지 않는다)
   if (img.complete && img.naturalWidth > 0) { img._thumbFinish(true); return true; }
   return false;
@@ -910,6 +944,7 @@ function loadThumbSrc(img) {
   const src = img.dataset.src;
   if (!src) return;
   delete img.dataset.src;
+  if (!img.dataset.origSrc) img.dataset.origSrc = src;
   img._thumbUrl = src;
   const frame = img.parentElement;
   if (frame && img.dataset.thumbDone !== '1') {
@@ -922,6 +957,7 @@ function loadThumbSrc(img) {
 function wireThumbImg(img) {
   if (img._thumbWired) return;
   img._thumbWired = true;
+  if (!img.dataset.retryStage) img.dataset.retryStage = '0';
   const frame = img.parentElement;
   const finish = (ok) => {
     if (!frame) return;
@@ -948,15 +984,19 @@ function wireThumbImg(img) {
   img.addEventListener('error', () => {
     if (img.dataset.thumbDone === '1') return;
     if (img.dataset.retrying === '1') return;  // 400ms 재시도 대기 중 이전 요청의 에러는 무시
-    if (startThumbRetry(img)) return;
-    finish(false);
+    const stage = img.dataset.retryStage || '0';
+    if (stage === '0' && startThumbRetry(img)) return;   // 2차: referrerpolicy 제거 후 원본 1회 재시도
+    if (stage === '1' && startThumbProxy(img)) return;   // 3차: wsrv.nl 프록시 우회
+    finish(false);                                       // 4차: is-broken 폴백 (무한 루프 없음)
   });
   if (img.dataset.src) {
+    if (!img.dataset.origSrc) img.dataset.origSrc = img.dataset.src;
     img._thumbUrl = img.dataset.src;
     if (frame) frame.classList.add('is-loading');
     if (thumbObserver) thumbObserver.observe(img);
     else loadThumbSrc(img);
   } else if (img.getAttribute('src')) {
+    if (!img.dataset.origSrc) img.dataset.origSrc = img.getAttribute('src');
     img._thumbUrl = img.getAttribute('src');
     if (img.complete && img.naturalWidth > 0) finish(true);
     else {
@@ -973,6 +1013,7 @@ function promoteThumbImg(img) {
     if (thumbObserver) thumbObserver.unobserve(img);
     loadThumbSrc(img);
   } else if (img.getAttribute('src') && img.dataset.thumbDone !== '1') {
+    origThumbSrc(img);
     scheduleThumbChecks(img);
   }
 }
