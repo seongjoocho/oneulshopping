@@ -1353,7 +1353,7 @@ html[data-theme="dark"] .tray-go { color: #0B0E16; }
 
 .sheet-grab { width: 38px; height: 5px; border-radius: 999px; background: var(--card-3); margin: 4px auto 12px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
 .sheet-title { margin: 0 0 4px; font-size: 19px; font-weight: 800; letter-spacing: -0.03em; }
-.sheet-desc { margin: 0 0 14px; font-size: 12.5px; color: var(--sub); line-height: 1.5; }
+.sheet-desc { margin: 0 0 14px; font-size: 12.5px; color: var(--sub); line-height: 1.5; word-break: keep-all; overflow-wrap: break-word; } /* v1.7.1 — '보여 드려 / 요.' 한 글자 줄바꿈 제거 */
 .sheet-close {
   position: absolute;
   top: 12px;
@@ -1852,8 +1852,10 @@ html[data-theme="dark"] .ptr { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); }
 .cross-ribbon-arrow { color: var(--accent); font-weight: 800; flex: 0 0 auto; margin-left: 1px; }
 html[data-theme="dark"] .cross-ribbon { background: var(--card); box-shadow: 0 0 0 1px var(--line-soft); }
 
+.cross-ribbon-sub-short { display: none; }
 @media (max-width: 679px) {
-  .cross-ribbon-sub { display: none; }
+  .cross-ribbon-sub-long { display: none; }
+  .cross-ribbon-sub-short { display: inline; min-width: auto; overflow: visible; text-overflow: clip; }
 }
 @media (min-width: 680px) {
   .cross-wrap { padding: 14px 24px 0; }

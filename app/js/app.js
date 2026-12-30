@@ -17,6 +17,7 @@
 // v1.6.1 (2026-12-28): GA4 측정 ID G-8LJZ5KRG9P 활성화 — analytics.js(웹·앱 웹뷰 공통 · platform 파라미터 · Vercel Insights 꺼둠 유지) + 클릭 이벤트(mall_click·cat_click·brand_click·product_click·sort_click·quick_click·tab_click·save_click·share_click·theme_click) · ?v=162
 // v1.6.2 (2026-12-29): 첫 설치 1회 0.8초 미니 오프닝 — 3:4 카드 4장이 아래→위로 겹쳐 쌓여 「오쇼」 워드마크로 수렴 · 로딩 병렬 · 데이터 준비 시 조기 크로스페이드 · 탭 즉시 스킵 · 캐시/재방문 생략 · reduced-motion 150ms 페이드 · ?splash=1 · ?v=163
 // v1.7 (2026-12-30): 교차 이동 리본 — 오늘의탑 28곳 최신화 · 앱(os-app)에서도 표시 · iOS 앱은 App Store 상품 페이지로 분기(native.js) · ?v=165
+// v1.7.1 (2026-12-30): QA 통합 패치 — 원격 피드 타임아웃 12초 · fallback 성공 포함 정상 로드 시 오프라인 배너/이전 목록 해제 · 상단 '이전 목록' 90분→3시간 · 모바일 교차 리본 '· 28곳' 유지 · p.sheet-desc word-break: keep-all · ?v=166
 // v1.6.3 (2026-12-29): QA 통합 패치 — [P0] 오프닝 스킵 클릭스루 차단(pointerdown 취소 + 160ms 뒤 pointer-events 해제 + 400ms 클릭 가드) · [P1] 라이트 런치스크린(#F5F5F7)과 맞춘 라이트 기본 오프닝(다크 모드에서만 #0B0E16) · reduced-motion 자동 종료 150ms 일치 · 첫 로딩 Promise.any 경합(feed raw · main raw · ./data/feed.json 중 먼저 성공 즉시 표시 → 더 최신 피드 도착 시 교체) · 오탑 리본 25곳 · ?v=164
 import { initAnalytics, trackMallClick, trackCatClick, trackBrandClick, trackProductClick, trackSortClick, trackQuickClick, trackTabClick, trackSaveClick, trackShareClick, trackThemeClick } from './analytics.js?v=162';
 
@@ -570,7 +571,8 @@ function buildCrossOffers() {
 const FEED_URL_LOCAL = './data/feed.json';
 const FEED_URL_REMOTE_FEED = 'https://raw.githubusercontent.com/seongjoocho/oneulshopping/feed/app/data/feed.json';
 const FEED_URL_REMOTE_MAIN = 'https://raw.githubusercontent.com/seongjoocho/oneulshopping/main/app/data/feed.json';
-const FEED_REMOTE_TIMEOUT_MS = 6000; // v1.5.1: 3,000건+ 피드(약 0.9MB · gzip 0.3MB)도 모바일에서 받도록 3초 → 6초
+const FEED_REMOTE_TIMEOUT_MS = 12000; // v1.7.1: 3,000~5,000건 피드(약 1.4MB)도 모바일 첫 진입에서 받도록 6초 → 12초
+const FEED_STALE_MS = 3 * 60 * 60 * 1000; // v1.7.1 — '이전 목록' 기준 90분 → 3시간 (60분 주기 수집·미러 지연 여유, 3시간 넘은 피드는 계속 정직하게 표시)
 
 function isLocalDev() {
   if (location.protocol === 'file:') return true;
@@ -650,10 +652,19 @@ async function fetchFeed(onBetter) {
     } catch {
       // 경쟁한 세 곳 모두 실패 → 아래 로컬 폴백 경로로
     }
-    offlineFromFetch = true;   // v1.6.0 — 원격 모두 실패 → 오프라인 배너
-    updateOfflineBanner();
   }
-  return { data: await fetchFeedJson(FEED_URL_LOCAL), source: 'local', branch: 'local' };
+  /* v1.7.1 — 경쟁 모두 실패 뒤 폴백이 성공하면 정상 로드이므로 오프라인 배너를 반드시 해제.
+     폴백마저 실패했을 때만 오프라인 상태를 켜고 오류를 올린다. */
+  try {
+    const data = await fetchFeedJson(FEED_URL_LOCAL);
+    offlineFromFetch = false;
+    updateOfflineBanner();
+    return { data, source: 'local', branch: 'local' };
+  } catch (err) {
+    offlineFromFetch = true;
+    updateOfflineBanner();
+    throw err;
+  }
 }
 
 const isFeedData = (d) => !!d && Array.isArray(d.products) && d.products.length > 0;
@@ -713,6 +724,8 @@ async function refreshFeed() {
   refreshing = true;
   try {
     await loadFeed(true);
+    offlineFromFetch = false;   // v1.7.1 — 새로고침·재시도 성공 시 오프라인 배너 상태 확실히 해제
+    updateOfflineBanner();
     renderChips();
     render();
     haptic('success');
@@ -1317,7 +1330,7 @@ function updateHeaderStats() {
   const liveDot = $('.live-dot');
   if (!feed) return;
   const t = feed.totals || {};
-  const stale = Date.now() - feed.generatedAtMs > 90 * 60 * 1000;
+  const stale = !(feed.generatedAtMs > 0) || Date.now() - feed.generatedAtMs > FEED_STALE_MS;
   const wide = window.matchMedia('(min-width: 680px)').matches;
   const total = Number(t.products || 0).toLocaleString();
   // 모바일은 한 줄에 꼭 맞게 짧게 (예: "1,443건 · 22곳 · 23:06"), 넓은 화면은 자세히
