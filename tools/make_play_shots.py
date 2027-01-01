@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""오늘의쇼핑 — Google Play 등록 에셋 합성 (v1.1.1 · 14곳).
+"""오늘의쇼핑 — Google Play 등록 에셋 합성 (v1.1.1 · 22곳).
 
   downloads/oneulshopping_play_icon_512.png          512×512 RGB (Play 앱 아이콘 · 모서리 라운드 없음)
   downloads/oneulshopping_play_feature_1024x500.png  1024×500 RGB 피처 그래픽 (오쇼 타일 + 오늘의쇼핑 + 미니 칩)
@@ -247,9 +247,9 @@ def make_feature(out_path):
     tb = draw.textbbox((0, 0), "오늘의쇼핑", font=title_font)
     draw.text((tx - tb[0], 108 - tb[1]), "오늘의쇼핑", font=title_font, fill=(255, 255, 255, 255))
 
-    # ── 서브 "14곳 인기 상품 한눈에" ──────────────────────────────
+    # ── 서브 "22곳 인기 상품 한눈에" ──────────────────────────────
     sub_font = font("semibold", 43)
-    parts = [("14곳 인기 상품 ", (226, 232, 255)), ("한눈에", (255, 224, 102))]
+    parts = [("22곳 인기 상품 ", (226, 232, 255)), ("한눈에", (255, 224, 102))]
     sx, sy = tx, 232
     for t, col in parts:
         b = draw.textbbox((0, 0), t, font=sub_font)
@@ -279,9 +279,9 @@ def make_feature(out_path):
 
 SHOTS = [
     ("shot1.png", "oneulshopping_play_shot1.png", "light",
-     "14곳 공식 인기 랭킹 · 로그인 없음",
-     [("14곳 인기 상품 ", "main"), ("한눈에", "accent")],
-     "무신사 · 29CM · W컨셉 · 나이키 · SSG닷컴 · 컬리 · 다이소몰 … 14곳"),
+     "22곳 공식 인기 랭킹 · 로그인 없음",
+     [("22곳 인기 상품 ", "main"), ("한눈에", "accent")],
+     "무신사 · 29CM · W컨셉 · 나이키 · SSG닷컴 · 컬리 · 다이소몰 … 22곳"),
     ("shot2.png", "oneulshopping_play_shot2.png", "light",
      "품목별 통합 랭킹 · 패딩 / 아우터 / 니트 / 뷰티 …",
      [("패딩·아우터 ", "main"), ("품목별로", "accent")],

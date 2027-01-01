@@ -6,6 +6,7 @@ import { Capacitor, CapacitorHttp, SystemBars, SystemBarsStyle } from '@capacito
 import { App } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
+import { Share } from '@capacitor/share';
 import { NATIVE_FEED_ID, NATIVE_SLOT_KEY, showPrivacyOptions, startAds } from './ads.js';
 import { FEED_CACHE_KEY, createFeedLoader, fetchLatestFeed, isFeed, isFeedUrl } from './feed.js';
 
@@ -97,6 +98,24 @@ window.__appHaptic = (kind = 'impact') => {
     else Haptics.impact({ style: ImpactStyle.Light }).catch(() => Haptics.vibrate({ duration: 12 }).catch(() => {}));
     return true;
   } catch {
+    return false;
+  }
+};
+
+/* v1.7.4 — Capacitor Share 브리지: app.js 의 shareProduct 가 window.__appShare 를 먼저 부른다.
+   iOS·Android 모두 시스템 공유 시트를 연다(Android WebView 는 navigator.share 미지원).
+   웹 미리보기·미지원 환경에서는 false 를 돌려 app.js 가 Web Share API → 클립보드 순서로 넘어가게 한다. */
+window.__appShare = async ({ title = '오늘의쇼핑', text = '', url = '', dialogTitle = '오늘의쇼핑 공유' } = {}) => {
+  try {
+    if (!Capacitor.isNativePlatform()) {
+      if (navigator.share) { await navigator.share({ title, text, url }); return true; }
+      return false;
+    }
+    await Share.share({ title, text, url, dialogTitle });
+    return true;
+  } catch (err) {
+    if (err && (err.name === 'AbortError' || /cancel/i.test(String(err.message || '')))) return true; // 사용자가 닫음 — 클립보드 폴백 안 함
+    console.warn('[오늘의쇼핑] 공유 실패', err);
     return false;
   }
 };

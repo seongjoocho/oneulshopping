@@ -28,7 +28,7 @@
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="preload" href="./fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin>
-  <link rel="stylesheet" href="./css/styles.css?v=168">
+  <link rel="stylesheet" href="./css/styles.css?v=169">
 </head>
 <body>
   <!-- v1.6.2 — 첫 설치 1회 0.8초 미니 오프닝 (3:4 카드 4장 → 「오쇼」 워드마크 수렴 · 로딩 병렬 · 탭 스킵 · 캐시 생략) -->
@@ -207,6 +207,33 @@
       </div>
     </div>
 
+    <!-- ───────── v1.7.4 관심 쇼핑몰(내 취향) 3~5곳 선택 시트 — 첫 실행 · 설정에서 열림 (설명 슬라이드·로그인 없음 · 건너뛰기) ───────── -->
+    <div class="sheet-backdrop" id="tasteSheet" hidden>
+      <div class="sheet sheet-taste" role="dialog" aria-modal="true" aria-labelledby="tasteSheetTitle" tabindex="-1">
+        <div class="sheet-grab" aria-hidden="true"></div>
+        <h2 class="sheet-title" id="tasteSheetTitle">관심 쇼핑몰 고르기</h2>
+        <p class="sheet-desc">자주 보는 쇼핑몰을 3~5곳 고르면 홈에 먼저 보여 드려요. 나머지는 접어 둘게요. <b id="tasteCount">0/5곳</b> · <span id="tasteHint">3곳 이상 골라 주세요</span></p>
+        <button class="sheet-close" id="tasteSheetClose" type="button" aria-label="닫기" title="닫기">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+        <div class="mall-grid taste-grid" id="tasteGrid" role="group" aria-label="관심 쇼핑몰 선택"></div>
+        <div class="sheet-foot">
+          <button class="btn-ghost" id="tasteSkipBtn" type="button">건너뛰기</button>
+          <button class="btn-primary" id="tasteApplyBtn" type="button" disabled>선택 완료</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ───────── v1.7.4 웹 전용 하단 CTA — 앱으로 매일 받기 (Capacitor 앱 html.os-app 에서는 CSS로 숨김) ───────── -->
+    <div class="web-cta" id="webCta">
+      <a class="web-cta-btn" href="https://apps.apple.com/kr/app/id6851916770" target="_blank" rel="noopener" aria-label="오늘의쇼핑 앱으로 매일 받기 — App Store">
+        <span class="web-cta-ico" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 19h14"/></svg>
+        </span>
+        <span class="web-cta-txt"><b>앱으로 매일 받기</b><span>App Store · 무료</span></span>
+      </a>
+    </div>
+
     <!-- ───────── v1.5.0 브랜드 검색 시트 (전체 브랜드 · 검색 · 복수선택) ───────── -->
     <div class="sheet-backdrop" id="brandSheet" hidden>
       <div class="sheet sheet-brand" role="dialog" aria-modal="true" aria-labelledby="brandSheetTitle" tabindex="-1">
@@ -280,6 +307,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=168"></script>
+  <script type="module" src="./js/app.js?v=169"></script>
 </body>
 </html>

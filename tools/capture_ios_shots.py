@@ -272,9 +272,9 @@ def compose_shot(raw_path, out_path, theme, badge, parts, sub, accent=(255, 224,
 
 SHOTS = [
     ("shot1.png", "oneulshopping_ios_61_shot1.png", "light",
-     "14곳 공식 인기 랭킹 · 로그인 없음",
-     [("14곳 인기 상품 ", "main"), ("한눈에", "accent")],
-     "무신사 · 29CM · W컨셉 · 나이키 · SSG닷컴 · 컬리 · 다이소몰 … 14곳"),
+     "22곳 공식 인기 랭킹 · 로그인 없음",
+     [("22곳 인기 상품 ", "main"), ("한눈에", "accent")],
+     "무신사 · 29CM · W컨셉 · 나이키 · SSG닷컴 · 컬리 · 다이소몰 … 22곳"),
     ("shot2.png", "oneulshopping_ios_61_shot2.png", "light",
      "품목별 통합 랭킹 · 패딩 / 아우터 / 니트 / 뷰티 …",
      [("패딩·아우터 ", "main"), ("품목별로", "accent")],

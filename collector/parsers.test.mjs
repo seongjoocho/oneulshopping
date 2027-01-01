@@ -20,6 +20,7 @@ import {
   SSG_RANKING_URL, SSG_AREA_URL, SSG_MAX_PAGES, parseHmallBest, loadHmallBest, HMALL_BEST_URL,
   loadHwahaePaged, HWAHAE_RANKING_IDS,
   loadNbkoreaPaged, isNbkoreaOverseasBlock, decodeHtmlEntities,
+  loadFolderstyle, folderstylePageUrl, FOLDERSTYLE_PAGE_SIZE, FOLDERSTYLE_MAX_PAGES,
 } from './collect.mjs';
 import { classify, visibleCategories, CATEGORY_IDS } from './classify.mjs';
 import {
@@ -1757,4 +1758,99 @@ test('nbkorea: 해외 IP(GitHub Actions) HTTP 403 은 실패가 아니라 skip(�
   } finally {
     nb.load = origLoad;
   }
+});
+
+/* ───────────── v1.7.4 폴더(folderstyle): 간헐 `fetch failed` 재시도 ───────────── */
+
+function folderPage(page, count = FOLDERSTYLE_PAGE_SIZE) {
+  let html = '<ul class="shopbrand_item_wrap">';
+  for (let i = 1; i <= count; i++) {
+    const id = String(page * 1000 + i);
+    html += `<li class="item_list w25p" data-index="${(page - 1) * FOLDERSTYLE_PAGE_SIZE + i}">`
+      + `<div class="tumb"><a href="/shop/shopdetail.html?branduid=${id}"><img class="MS_prod_img_m" src="/shopimages/a${id}.jpg"></a></div>`
+      + `<div class="info"><p class="prdname">폴더 신발 ${page}-${i}</p><p class="prdprice"><span class="price">${10000 + i * 100}원</span></p></div></li>`;
+  }
+  return html + '</ul>';
+}
+const noSleep = async () => {};
+
+test('folderstyle 로더: 페이지를 이어 받아 합치고 순위를 1..160 으로 매긴다', async () => {
+  const calls = [];
+  const getTextFn = async (url) => {
+    calls.push(url);
+    const page = Number(new URL(url).searchParams.get('page'));
+    return { status: 200, text: folderPage(page) };
+  };
+  const items = await loadFolderstyle({ getTextFn, sleepFn: noSleep });
+  assert.equal(FOLDERSTYLE_MAX_PAGES, 8);
+  assert.equal(calls.length, 8);
+  assert.equal(calls[0], folderstylePageUrl(1));
+  assert.equal(items.length, 160);
+  assert.equal(items[0].id, '1001');
+  assert.equal(items[0].rank, 1);
+  assert.equal(items[159].id, '8020');
+  assert.equal(items[159].rank, 160);
+  assert.equal(new Set(items.map((x) => x.id)).size, 160);
+});
+
+test('folderstyle 로더: 간헐 fetch failed 는 같은 페이지를 1회 재시도해 이어 받는다', async () => {
+  const calls = [];
+  let failedOnce = false;
+  const getTextFn = async (url) => {
+    const page = Number(new URL(url).searchParams.get('page'));
+    calls.push(page);
+    if (page === 2 && !failedOnce) { failedOnce = true; throw new TypeError('fetch failed'); }
+    return { status: 200, text: folderPage(page) };
+  };
+  const items = await loadFolderstyle({ getTextFn, sleepFn: noSleep });
+  assert.equal(items.length, 160);
+  assert.equal(calls.filter((p) => p === 2).length, 2); // 2페이지를 한 번 더 요청
+  assert.equal(calls.length, 9);
+  assert.ok(items.some((x) => x.id === '2001')); // 실패했던 페이지 상품도 들어 있다
+});
+
+test('folderstyle 로더: 1페이지가 간헐 실패해도 재시도로 산다', async () => {
+  let first = true;
+  const getTextFn = async (url) => {
+    const page = Number(new URL(url).searchParams.get('page'));
+    if (page === 1 && first) { first = false; throw new TypeError('fetch failed'); }
+    return { status: 200, text: folderPage(page, page === 1 ? 20 : 2) };
+  };
+  const items = await loadFolderstyle({ getTextFn, sleepFn: noSleep });
+  assert.ok(items.length >= 20);
+  assert.equal(items[0].id, '1001');
+});
+
+test('folderstyle 로더: 2페이지가 두 번 다 실패하면 이미 받은 1페이지로 마무리한다(전체 실패 아님)', async () => {
+  const calls = [];
+  const getTextFn = async (url) => {
+    const page = Number(new URL(url).searchParams.get('page'));
+    calls.push(page);
+    if (page === 2) throw new TypeError('fetch failed');
+    return { status: 200, text: folderPage(page) };
+  };
+  const items = await loadFolderstyle({ getTextFn, sleepFn: noSleep });
+  assert.equal(calls.length, 3); // 1페이지 + 2페이지 2회 시도
+  assert.equal(items.length, 20);
+  assert.equal(items[19].rank, 20);
+});
+
+test('folderstyle 로더: 1페이지가 두 번 다 실패하면 사이트 실패로 던진다', async () => {
+  const calls = [];
+  const getTextFn = async (url) => { calls.push(url); throw new TypeError('fetch failed'); };
+  await assert.rejects(() => loadFolderstyle({ getTextFn, sleepFn: noSleep }), /fetch failed/);
+  assert.equal(calls.length, 2);
+});
+
+test('folderstyle 로더: 20건 미만 마지막 페이지(현재 5페이지 2건 = 82건)에서 멈춘다', async () => {
+  const calls = [];
+  const getTextFn = async (url) => {
+    const page = Number(new URL(url).searchParams.get('page'));
+    calls.push(page);
+    return { status: 200, text: folderPage(page, page === 5 ? 2 : 20) };
+  };
+  const items = await loadFolderstyle({ getTextFn, sleepFn: noSleep });
+  assert.equal(calls.length, 5);
+  assert.equal(items.length, 82);
+  assert.equal(items[81].rank, 82);
 });

@@ -770,7 +770,51 @@ export function parseKolonmall(html) {
   return best.results.map(kolonmallRow).filter((x) => x.id && x.name && x.price > 0);
 }
 
-/** 폴더 — /shop/shopbrand.html HTML (li.item_list · 페이지당 20건) */
+/** 폴더 — /shop/shopbrand.html HTML (li.item_list · 페이지당 20건 · 8페이지까지 160건) */
+export const FOLDERSTYLE_MAX_PAGES = 8;
+export const FOLDERSTYLE_PAGE_SIZE = 20;
+export const folderstylePageUrl = (page) => `https://www.folderstyle.com/shop/shopbrand.html?type=Y&xcode=013&mcode=001&sort=regdate&page=${page}`;
+/* v1.7.4 — 간헐 `fetch failed`(페이지 요청 하나가 연결 끊김으로 reject) 대응:
+ *  · 페이지 요청 하나가 실패하면 1.2초 뒤 그 페이지를 딱 1회 다시 요청한다(재시도).
+ *  · 1페이지가 두 번 다 실패하면 사이트 실패로 던지고(직전 목록 유지), 2페이지 이후가 두 번 다 실패하면
+ *    이미 받은 앞 페이지 목록으로 마무리한다(다른 몰 로더와 같은 방식 · 전체 실패로 만들지 않음). */
+export async function loadFolderstyle({ getTextFn = getText, sleepFn = sleep } = {}) {
+  const cap = capForSite('folderstyle');
+  const out = [];
+  for (let page = 1; page <= FOLDERSTYLE_MAX_PAGES; page++) {
+    if (page > 1) await sleepFn(DELAY_MS);
+    let r = null;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        r = await getTextFn(folderstylePageUrl(page), { Accept: 'text/html' });
+        lastErr = null;
+        break;
+      } catch (e) {
+        lastErr = e;
+        if (attempt === 0) await sleepFn(DELAY_MS);
+      }
+    }
+    if (!r) {
+      if (page === 1) throw lastErr || new Error('fetch failed');
+      break;
+    }
+    if (r.status !== 200) {
+      if (page === 1) throw new Error(`HTTP ${r.status}`);
+      break;
+    }
+    const items = parseFolderstyle(r.text);
+    if (!items.length) {
+      if (page === 1) throw new Error('파싱 결과 0건');
+      break;
+    }
+    const offset = out.length;
+    for (let i = 0; i < items.length; i++) out.push({ ...items[i], rank: offset + i + 1 });
+    if (out.length >= cap || items.length < FOLDERSTYLE_PAGE_SIZE) break;
+  }
+  return out.slice(0, cap);
+}
+
 export function parseFolderstyle(html) {
   const blocks = String(html).split(/(?=<li class="item_list)/).slice(1);
   const out = [];
@@ -1818,25 +1862,8 @@ export const SITES = [
   },
   {
     id: 'folderstyle', name: '폴더', group: '패션',
-    async load() {
-      // v1.5.1: 페이지당 20건 — 5페이지(100) → 8페이지(최대 160건). 10페이지 이상 연속 호출 금지
-      const cap = capForSite('folderstyle');
-      const out = [];
-      for (let page = 1; page <= 8; page++) {
-        const r = await getText(`https://www.folderstyle.com/shop/shopbrand.html?type=Y&xcode=013&mcode=001&sort=regdate&page=${page}`, { Accept: 'text/html' });
-        if (r.status !== 200) {
-          if (page === 1) throw new Error(`HTTP ${r.status}`);
-          break;
-        }
-        const items = parseFolderstyle(r.text);
-        if (!items.length) break;
-        const offset = out.length;
-        for (let i = 0; i < items.length; i++) out.push({ ...items[i], rank: offset + i + 1 });
-        if (out.length >= cap || items.length < 20) break;
-        await sleep(DELAY_MS);
-      }
-      return out.slice(0, cap);
-    },
+    // v1.7.4: 페이지당 20건 — 8페이지(최대 160건) · 페이지별 1회 재시도(간헐 fetch failed 대응) · 10페이지 이상 연속 호출 금지
+    async load() { return loadFolderstyle(); },
   },
   {
     id: 'auction', name: '옥션', group: '종합',

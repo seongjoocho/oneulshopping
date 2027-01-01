@@ -20,10 +20,11 @@
 // v1.7.1 (2026-12-30): QA 통합 패치 — 원격 피드 타임아웃 12초 · fallback 성공 포함 정상 로드 시 오프라인 배너/이전 목록 해제 · 상단 '이전 목록' 90분→3시간 · 모바일 교차 리본 '· 28곳' 유지 · p.sheet-desc word-break: keep-all · ?v=166
 // v1.7.2 (2026-12-30): 1.3.2 통합 패치 — 이미지 로딩 안전망(loading=eager · complete/naturalWidth 체크 · error 1회 재시도) · 앱스토어 리뷰 유도(설정 링크 + 3번째 방문·저장 1회/조회 10회 1회 배너) · ?v=167
 // v1.7.3 (2026-12-30): 1.3.2 이미지 4단 안전망 — 2차 referrerpolicy 제거 원본 재시도(retryStage=1) → 3차 wsrv.nl 프록시 480px webp 우회(retryStage=2 · dataset.origSrc 보관 · 이미 wsrv.nl이면 스킵) → 4차 is-broken 폴백 · ?v=168
+// v1.7.4 (2027-01-01): 1.3.3 통합 패치 — ① 읽은 상품(최근 본 = osho.recent.v1 재사용) 카드 흐리게 표시 ② 첫 실행/설정 관심 쇼핑몰 3~5곳 선택(건너뛰기 · osho.taste.v1 · 기존 osho.malls.v1 이어받기) → 홈 우선 표시 + 나머지 접기/더보기 ③ 카드 신뢰 한 줄(출처 · 확인 시각) ④ 카드 공유 버튼(랭킹 + 상품명 + 웹 링크 · Capacitor Share/Web Share/클립보드) ⑤ 웹 하단 '앱으로 매일 받기' 버튼(앱 숨김) ⑥ unslop 6규칙 홈 피드 정리 · ?v=169
 // v1.6.3 (2026-12-29): QA 통합 패치 — [P0] 오프닝 스킵 클릭스루 차단(pointerdown 취소 + 160ms 뒤 pointer-events 해제 + 400ms 클릭 가드) · [P1] 라이트 런치스크린(#F5F5F7)과 맞춘 라이트 기본 오프닝(다크 모드에서만 #0B0E16) · reduced-motion 자동 종료 150ms 일치 · 첫 로딩 Promise.any 경합(feed raw · main raw · ./data/feed.json 중 먼저 성공 즉시 표시 → 더 최신 피드 도착 시 교체) · 오탑 리본 25곳 · ?v=164
 import { initAnalytics, trackMallClick, trackCatClick, trackBrandClick, trackProductClick, trackSortClick, trackQuickClick, trackTabClick, trackSaveClick, trackShareClick, trackThemeClick } from './analytics.js?v=162';
 
-const APP_VERSION = '1.6.3';
+const APP_VERSION = '1.7.4';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -81,7 +82,11 @@ const LONG_PRESS_MS = 380;
 const LONG_PRESS_MOVE = 8;
 const SWIPE_TRIGGER = 56;
 const SWIPE_VELOCITY = 0.45;
-const LS = { saved: 'osho.saved.v1', recent: 'osho.recent.v1', theme: 'osho.theme.v1', sort: 'osho.sort.v1', malls: 'osho.malls.v1', feedCache: 'osho.feed.cache.v1' };
+const LS = { saved: 'osho.saved.v1', recent: 'osho.recent.v1', theme: 'osho.theme.v1', sort: 'osho.sort.v1', malls: 'osho.malls.v1', feedCache: 'osho.feed.cache.v1', taste: 'osho.taste.v1' };
+// v1.7.4 — 관심 쇼핑몰(내 취향) 3~5곳 · 읽은 상품은 기존 최근 본 키(LS.recent)를 그대로 재사용한다
+const TASTE_MIN = 3;
+const TASTE_MAX = 5;
+const APP_STORE_URL = 'https://apps.apple.com/kr/app/id6851916770';
 const SS = { sess: 'osho.sess.v1' };
 const SPLASH_KEY = 'oneulshopping.splash.seen.v1';   // v1.6.2 — 첫 설치 1회 미니 오프닝(영구 1회 · 오탑의 세션 1회와 다름)
 const NATIVE_FEED_CACHE_KEY = 'oneulshopping.native.feed.v1';   // 네이티브 앱(1.1.0+)이 저장하는 랭킹 캐시
@@ -104,6 +109,9 @@ const state = {
   recent: [],
   tray: [],
   limit: PAGE,
+  restLimit: PAGE,       // v1.7.4 — 관심 쇼핑몰 펼침 시 '다른 쇼핑몰' 그리드 페이지 수
+  taste: [],            // v1.7.4 — 관심 쇼핑몰 siteId (3~5곳). 홈에서 이 몰 상품을 먼저 보여 준다
+  tasteExpanded: false, // 나머지 쇼핑몰 접기/더보기 상태
 };
 
 let feed = null;
@@ -121,6 +129,10 @@ let brandDraft = null;              // 브랜드 시트에서 편집 중인 Set
 let brandSheetLimit = BRAND_SHEET_PAGE; // v1.5.1: 브랜드 시트에 그려 둔 개수 (더 보기로 200씩 증가 · 시트를 열거나 검색어를 바꾸면 초기화)
 let hasDelta = false;              // feed 에 직전 스냅샷 비교(rd)가 있는지
 let siteTotalById = new Map();     // 몰 id → 몰 전체 건수 (급상승 비율·신규 상위권 판정)
+let siteVerifiedById = new Map();  // v1.7.4 — 몰 id → 그 몰 확인 시각(ms) (카드 신뢰 한 줄 '출처 · 확인 시각'용)
+let tasteAsked = false;            // v1.7.4 — 첫 실행 관심 쇼핑몰 선택을 이미 물었는지(건너뛰기 포함)
+let tasteDraft = null;             // v1.7.4 — 관심 쇼핑몰 시트에서 편집 중인 Set
+let tasteSheetFromSettings = false; // 설정에서 연 경우에는 '닫기'로 변경 없이 닫는다
 let press = null;                  // 롱프레스 추적
 let suppressClickUntil = 0;        // 롱프레스 직후의 클릭(링크 열림/비교 시트) 차단
 let swipe = null;                  // 좌우 스와이프 추적
@@ -187,6 +199,27 @@ function relTime(ms) {
   const h = Math.round(m / 60);
   if (h < 24) return `${h}시간 전`;
   return `${Math.round(h / 24)}일 전`;
+}
+
+/* v1.7.4 — 신뢰 표시 한 줄: 출처(쇼핑몰) + 그 몰을 확인한 시각(HH:MM 확인). 확인 시각만 작게 보여 준다 */
+function verifiedMsOf(p) {
+  const t = siteVerifiedById.get(p.site);
+  return t || Number(feed?.generatedAtMs) || 0;
+}
+function verifiedTextOf(p) {
+  const t = verifiedMsOf(p);
+  return t > 0 ? `${kstHM(t)} 확인` : '확인 시각 없음';
+}
+
+/* v1.7.4 — 읽은 상품(본 상품) = 기존 최근 본 키(osho.recent.v1)를 그대로 재사용한다 */
+function isReadProduct(id) {
+  return state.recent.includes(id);
+}
+/** 읽음 상태가 바뀌면 화면에 그려 둔 카드·히어로의 흐린 표시를 즉시 맞춘다 */
+function syncReadState() {
+  const read = new Set(state.recent);
+  $$('.card[data-id]').forEach((el) => el.classList.toggle('is-read', read.has(el.dataset.id)));
+  $$('.hero-slide[data-slide-id]').forEach((el) => el.classList.toggle('is-read', read.has(el.dataset.slideId)));
 }
 
 const CMP = {
@@ -693,6 +726,10 @@ function applyFeedData(data, source = 'local', branch = 'local') {
   feed = expandFeed(data);
   productIndex = new Map(feed.products.map((p) => [p.id, p]));
   siteTotalById = new Map((feed.sites || []).map((s) => [s.id, Number(s.count) || 0]));
+  siteVerifiedById = new Map((feed.sites || []).map((s) => {
+    const t = Date.parse(s.fetchedAt || '');
+    return [s.id, Number.isFinite(t) && t > 0 ? t : Number(feed.generatedAtMs) || 0];
+  }));
   hasDelta = feed.products.some((p) => typeof p.rankDelta === 'number');
   classifyProducts();
   buildCrossOffers();
@@ -833,7 +870,130 @@ function currentList() {
     const set = new Set(state.brands);
     list = list.filter((p) => p._bkey && set.has(p._bkey));
   }
-  return sortList(list, state.sort);
+  const sorted = sortList(list, state.sort);
+  // v1.7.4 — 내 취향(관심 쇼핑몰) 우선: 고른 몰 상품을 먼저, 나머지는 같은 정렬 순서 그대로 뒤에 둔다
+  // (같은 그룹 안에서는 기존 정렬 그대로라 순위가 흔들리지 않는다)
+  if (!tasteActive()) return sorted;
+  const taste = new Set(state.taste);
+  const mine = [];
+  const rest = [];
+  for (const p of sorted) (taste.has(p.site) ? mine : rest).push(p);
+  return mine.concat(rest);
+}
+
+/* ───────────── v1.7.4 관심 쇼핑몰(내 취향) 3~5곳 ───────────── */
+// 저장: osho.taste.v1 = { malls: [siteId...], asked: true, skipped: bool }
+// 기존 키(osho.malls.v1 · 쇼핑몰 선택 필터)에 이미 고른 곳이 있으면 새 시트를 묻지 않고 취향으로 이어받는다.
+function tasteActive() {
+  // 쇼핑몰 필터를 직접 걸었을 때는 그 선택을 우선한다 (취향 접기는 필터 없을 때만)
+  return state.taste.length > 0 && state.malls.length === 0;
+}
+function tasteMallNames() {
+  if (!feed) return [];
+  return state.taste.map((id) => feed.sites.find((s) => s.id === id)?.name || id);
+}
+function saveTaste() {
+  lsSet(LS.taste, { malls: state.taste, asked: true, skipped: !state.taste.length, updatedAt: Date.now() });
+  tasteAsked = true;
+}
+function loadTaste() {
+  const raw = lsGet(LS.taste, null);
+  if (raw && typeof raw === 'object' && raw.asked) {
+    tasteAsked = true;
+    state.taste = Array.isArray(raw.malls) ? raw.malls.filter((x) => typeof x === 'string').slice(0, TASTE_MAX) : [];
+    return;
+  }
+  // 기존 쇼핑몰 필터 키 재사용 — 이미 골라 둔 곳이 있으면 그것을 관심 쇼핑몰로 이어받는다
+  if (Array.isArray(state.malls) && state.malls.length) {
+    state.taste = state.malls.filter((x) => typeof x === 'string').slice(0, TASTE_MAX);
+    tasteAsked = true;
+    lsSet(LS.taste, { malls: state.taste, asked: true, skipped: false, seededFrom: LS.malls, updatedAt: Date.now() });
+  }
+}
+/** 피드를 받은 뒤: 지금 없는 몰은 취향에서 정리하고, 아직 한 번도 안 물었으면 첫 실행 시트를 띄운다 */
+function reconcileTaste() {
+  if (!feed) return;
+  if (state.taste.length) {
+    const valid = state.taste.filter((id) => feed.sites.some((s) => s.id === id));
+    if (valid.length !== state.taste.length) { state.taste = valid; if (tasteAsked) saveTaste(); }
+  }
+  if (!tasteAsked && state.view === 'rank' && !anySheetVisible()) {
+    clearTimeout(reconcileTaste._t);
+    reconcileTaste._t = setTimeout(() => {
+      if (!tasteAsked && state.view === 'rank' && feed && $('#tasteSheet')?.hidden && !anySheetVisible()) openTasteSheet(false);
+    }, 700);
+  }
+}
+function tasteSheetListHtml() {
+  if (!feed || !tasteDraft) return '';
+  return feed.sites.map((s) => {
+    const on = tasteDraft.has(s.id);
+    const cls = !s.ok ? 'off' : (s.stale ? 'stale' : '');
+    return `<button class="mall-btn taste-btn ${on ? 'is-on' : ''}" type="button" data-taste="${esc(s.id)}" aria-pressed="${on}">
+      <span class="mall-dot ${cls}" aria-hidden="true"></span>
+      <span class="mall-btn-txt"><span class="mall-btn-name">${esc(s.name)}</span><span class="mall-btn-count">${Number(s.count || 0).toLocaleString()}개</span></span>
+      <span class="mall-check">${ICO_CHECK}</span>
+    </button>`;
+  }).join('');
+}
+function syncTasteSheetFoot() {
+  const n = tasteDraft ? tasteDraft.size : 0;
+  const count = $('#tasteCount');
+  if (count) count.textContent = `${n}/${TASTE_MAX}곳`;
+  const hint = $('#tasteHint');
+  if (hint) hint.textContent = n < TASTE_MIN ? `${TASTE_MIN}곳 이상 골라 주세요` : (n >= TASTE_MIN ? '고른 몰 상품을 홈에 먼저 보여 드려요' : `${TASTE_MIN}~${TASTE_MAX}곳`);
+  const apply = $('#tasteApplyBtn');
+  if (apply) apply.disabled = n < TASTE_MIN || n > TASTE_MAX;
+}
+function renderTasteSheet() {
+  $('#tasteGrid').innerHTML = tasteSheetListHtml();
+  syncTasteSheetFoot();
+}
+function openTasteSheet(fromSettings = false) {
+  if (!feed) return;
+  tasteSheetFromSettings = !!fromSettings;
+  tasteDraft = new Set(state.taste);
+  const skip = $('#tasteSkipBtn');
+  if (skip) skip.textContent = tasteSheetFromSettings ? '닫기' : '건너뛰기';
+  renderTasteSheet();
+  haptic('selection');
+  openSheetBackdrop($('#tasteSheet'), $('#tasteSheetClose'));
+}
+function closeTasteSheet(vy) {
+  const bd = $('#tasteSheet');
+  if (!bd || bd.hidden || bd.classList.contains('is-closing')) return;
+  haptic('selection');
+  closeSheetBackdrop(bd, undefined, typeof vy === 'number' ? vy : 0);
+}
+function applyTasteDraft() {
+  if (!tasteDraft) return;
+  const n = tasteDraft.size;
+  if (n < TASTE_MIN || n > TASTE_MAX) { toast(`${TASTE_MIN}~${TASTE_MAX}곳을 골라 주세요`); return; }
+  // 몰 순서는 피드에 보이는 순서로 정리해 저장한다
+  state.taste = feed.sites.map((s) => s.id).filter((id) => tasteDraft.has(id));
+  state.tasteExpanded = false;
+  state.limit = PAGE;
+  saveTaste();
+  haptic('success');
+  closeTasteSheet();
+  toast(`관심 쇼핑몰 ${state.taste.length}곳을 먼저 보여 드려요`);
+  render();
+}
+function skipTaste() {
+  state.taste = [];
+  state.tasteExpanded = false;
+  saveTaste();
+  haptic('selection');
+  closeTasteSheet();
+  toast('관심 쇼핑몰은 설정에서 언제든 고를 수 있어요');
+  render();
+}
+function clearTaste() {
+  state.taste = [];
+  state.tasteExpanded = false;
+  saveTaste();
+  haptic('impact');
+  render();
 }
 
 /* ───────────── 공통 조각 ───────────── */
@@ -844,10 +1004,10 @@ function discHtml(p, cls = '') {
   return `<span class="disc ${cls}">${Math.round(p.discountRate)}%</span>`;
 }
 
-function toolsHtml(p) {
+function toolsHtml(p, rank = 0) {
   const on = state.saved.includes(p.id);
   return `<button class="tool-btn ${on ? 'is-on' : ''}" type="button" data-save="${esc(p.id)}" aria-label="${on ? '저장 취소' : '저장'}" aria-pressed="${on}" title="${on ? '저장 취소' : '저장'}">${ICO_BOOKMARK(on)}</button>`
-    + `<button class="tool-btn" type="button" data-share="${esc(p.id)}" aria-label="공유" title="공유">${ICO_SHARE}</button>`;
+    + `<button class="tool-btn" type="button" data-share="${esc(p.id)}" data-rank="${Number(rank) || 0}" aria-label="공유" title="공유">${ICO_SHARE}</button>`;
 }
 
 /* ───────────── 이미지 프레임 (3:4 · 스켈레톤 · contain 자동 감지) ───────────── */
@@ -1093,12 +1253,14 @@ function heroFootHtml(s, meta) {
 function heroSlideHtml(s, i, total) {
   const p = s.p;
   const meta = heroSlideMeta(s, activeLabel());
-  return `<article class="hero-slide" data-kind="${s.kind}" role="group" aria-roledescription="slide" aria-label="${i + 1} / ${total}">
+  const read = isReadProduct(p.id);
+  return `<article class="hero-slide ${read ? 'is-read' : ''}" data-slide-id="${esc(p.id)}" data-kind="${s.kind}" role="group" aria-roledescription="slide" aria-label="${i + 1} / ${total}">
       <div class="hero-top">
         <span class="hero-badge">${esc(meta.badge)}</span>
         <span class="mall">${esc(p.siteName)}</span>
         ${(p.crossCount || 1) >= 2 ? `<span class="cross">⚡ ${p.crossCount}곳 인기</span>` : ''}
         ${p.bundle ? '<span class="bundle-tag">기획전</span>' : ''}
+        <span class="hero-verified">${esc(verifiedTextOf(p))}</span>
       </div>
       <a class="hero-link" href="${esc(p.url)}" target="_blank" rel="noopener nofollow" data-open="${esc(p.id)}" aria-label="${esc(p.name)} ${(p.crossCount || 1) >= 2 ? '몰별 가격 비교 보기' : '원문 열기'}">
         <div class="hero-body">
@@ -1116,7 +1278,7 @@ function heroSlideHtml(s, i, total) {
       </a>
       <div class="hero-foot">
         ${heroFootHtml(s, meta)}
-        <div class="hero-tools">${toolsHtml(p)}</div>
+        <div class="hero-tools">${toolsHtml(p, i + 1)}</div>
       </div>
     </article>`;
 }
@@ -1204,19 +1366,23 @@ function cardMetaHtml(p) {
 
 function cardHtml(p, n, eager = false) {
   const on = state.saved.includes(p.id);
+  const read = isReadProduct(p.id);
   const disc = discHtml(p, 'card-disc');
   const srcAttr = eager ? `src="${esc(p.image)}"` : `data-src="${esc(p.image)}"`;
-  return `<article class="card" data-id="${esc(p.id)}">
+  return `<article class="card ${read ? 'is-read' : ''}" data-id="${esc(p.id)}">
     <a class="card-link" href="${esc(p.url)}" target="_blank" rel="noopener nofollow" data-open="${esc(p.id)}" aria-label="${esc(p.name)} ${(p.crossCount || 1) >= 2 ? '몰별 가격 비교 보기' : '원문 열기'}">
       <span class="thumb card-media"><img ${srcAttr} alt="" loading="eager" decoding="async" referrerpolicy="no-referrer" draggable="false"><span class="thumb-fb" aria-hidden="true">오쇼</span><span class="rank-chip ${n <= 3 ? 'top' : ''}">${n}</span>${disc}</span>
       <span class="card-body">
-        <span class="card-mall">${esc(p.siteName)}</span>
+        <span class="card-mall"><span class="card-src">${esc(p.siteName)}</span><span class="card-verified">${esc(verifiedTextOf(p))}</span></span>
         <span class="card-name">${esc(p.name)}</span>
         <span class="card-prices"><span class="price">${won(p.price)}</span>${p.originalPrice > p.price ? `<s class="orig">${won(p.originalPrice)}</s>` : ''}</span>
         ${cardMetaHtml(p)}
       </span>
     </a>
-    <button class="card-save ${on ? 'is-on' : ''}" type="button" data-save="${esc(p.id)}" aria-label="${on ? '저장 취소' : '저장'}" aria-pressed="${on}" title="${on ? '저장 취소' : '저장'}">${ICO_BOOKMARK(on)}</button>
+    <div class="card-tools">
+      <button class="card-save ${on ? 'is-on' : ''}" type="button" data-save="${esc(p.id)}" aria-label="${on ? '저장 취소' : '저장'}" aria-pressed="${on}" title="${on ? '저장 취소' : '저장'}">${ICO_BOOKMARK(on)}</button>
+      <button class="card-share" type="button" data-share="${esc(p.id)}" data-rank="${Number(n) || 0}" aria-label="${n}위 상품 공유" title="공유">${ICO_SHARE}</button>
+    </div>
   </article>`;
 }
 
@@ -1226,6 +1392,13 @@ function syncItemChrome(el, p, n) {
   const rank = el.querySelector('.rank-chip');
   if (rank) { rank.textContent = String(n); rank.classList.toggle('top', n <= 3); }
   el.classList.toggle('is-picked', state.tray.includes(p.id));
+  el.classList.toggle('is-read', isReadProduct(p.id));
+  const src = el.querySelector('.card-src');
+  if (src) src.textContent = p.siteName;
+  const ver = el.querySelector('.card-verified');
+  if (ver) ver.textContent = verifiedTextOf(p);
+  const share = el.querySelector('[data-share]');
+  if (share) { share.dataset.rank = String(Number(n) || 0); share.setAttribute('aria-label', `${n}위 상품 공유`); }
   const on = state.saved.includes(p.id);
   $$('[data-save]', el).forEach((btn) => {
     btn.classList.toggle('is-on', on);
@@ -1299,8 +1472,24 @@ function emptyHtml() {
 
 function renderFeed() {
   const feedEl = $('#feed');
-  const list = currentList();
-  const head = `<div class="feed-head"><h2 class="feed-title">${feedTitle()}</h2><span class="feed-sub">${list.length.toLocaleString()}개</span></div>`;
+  const fullList = currentList();
+  // v1.7.4 — 관심 쇼핑몰 우선 표시 · 나머지는 접기/더보기
+  const tasteOn = tasteActive();
+  const mineRaw = tasteOn ? fullList.filter((p) => state.taste.includes(p.site)) : fullList;
+  const restRaw = tasteOn ? fullList.filter((p) => !state.taste.includes(p.site)) : [];
+  // 이 카테고리에 관심 쇼핑몰 상품이 하나도 없으면 접기 없이 전체를 그대로 보여 준다
+  const noMine = tasteOn && mineRaw.length === 0;
+  const mine = noMine ? fullList : mineRaw;
+  const rest = noMine ? [] : restRaw;
+  const hasBoth = tasteOn && mine.length > 0 && rest.length > 0;
+  const expanded = hasBoth && state.tasteExpanded;
+  const collapsed = hasBoth && !state.tasteExpanded;
+  const list = collapsed ? mine : fullList;
+  const foldNote = tasteOn && rest.length > 0
+    ? (expanded ? `관심 쇼핑몰 ${state.taste.length}곳 먼저 · 다른 쇼핑몰 ${rest.length.toLocaleString()}개 포함` : `관심 쇼핑몰 ${state.taste.length}곳 상품`)
+    : '';
+  const subText = `${list.length.toLocaleString()}개${foldNote ? ` · ${foldNote}` : ''}`;
+  const head = `<div class="feed-head"><h2 class="feed-title">${feedTitle()}</h2><span class="feed-sub">${subText}</span></div>`;
   if (!list.length) {
     feedEl.innerHTML = head + emptyHtml();
     return;
@@ -1310,26 +1499,50 @@ function renderFeed() {
   // 히어로 1번 슬라이드 = 지금 정렬·필터의 1위. 그리드는 2위부터 시작해 1위 중복을 없앤다.
   // 단, 히어로가 숨겨지거나 상품이 1개뿐이면 빈 화면이 생기지 않게 1위부터 그대로 보여 준다.
   const skipFirst = heroShown && list.length > 1;
-  const gridList = skipFirst ? list.slice(1) : list;
   const rankBase = skipFirst ? 2 : 1;
-  const shown = gridList.slice(0, state.limit);
+  const mineGrid = skipFirst ? mine.slice(1) : mine;
+  const shownMine = mineGrid.slice(0, state.limit);
+  const shownRest = expanded ? rest.slice(0, state.restLimit) : [];
   let html = head;
   if (heroShown) html += heroCarouselHtml(slides);
   html += '<div class="list" id="list"></div>';
-  if (gridList.length > shown.length) {
-    html += `<button class="more-btn" type="button" data-more>더 보기 <span>· ${(gridList.length - shown.length).toLocaleString()}개 남음</span></button>`;
+  if (mineGrid.length > shownMine.length) {
+    html += `<button class="more-btn" type="button" data-more>더 보기 <span>· ${(mineGrid.length - shownMine.length).toLocaleString()}개 남음</span></button>`;
+  }
+  if (expanded) {
+    html += `<div class="fold-head"><span class="fold-head-title">다른 쇼핑몰</span><span class="fold-head-sub">${rest.length.toLocaleString()}개</span></div><div class="list" id="listRest"></div>`;
+    if (rest.length > shownRest.length) {
+      html += `<button class="more-btn" type="button" data-more-rest>다른 쇼핑몰 더 보기 <span>· ${(rest.length - shownRest.length).toLocaleString()}개 남음</span></button>`;
+    }
+    html += `<button class="more-btn fold-btn is-open" type="button" data-taste-toggle>관심 쇼핑몰만 보기</button>`;
+  } else if (collapsed) {
+    const restSites = new Set(rest.map((p) => p.site)).size;
+    html += `<button class="more-btn fold-btn" type="button" data-taste-toggle>다른 쇼핑몰 ${restSites}곳 · ${rest.length.toLocaleString()}개 더 보기</button>`;
   }
   feedEl.innerHTML = html;
   $$('.hero-rail .thumb img', feedEl).forEach(wireThumbImg);
   const listEl = $('#list', feedEl);
   const frag = document.createDocumentFragment();
   // 첫 화면 그리드 24개는 loading="eager"로 즉시 로드
-  for (let i = 0; i < shown.length; i++) {
-    const card = cardEl(shown[i], rankBase + i, i < EAGER_COUNT);
+  for (let i = 0; i < shownMine.length; i++) {
+    const card = cardEl(shownMine[i], rankBase + i, i < EAGER_COUNT);
     markCardEnter(card, i);
     frag.appendChild(card);
   }
   listEl.appendChild(frag);
+  if (expanded) {
+    const restEl = $('#listRest', feedEl);
+    if (restEl) {
+      const frag2 = document.createDocumentFragment();
+      const restBase = mine.length + 1;
+      for (let i = 0; i < shownRest.length; i++) {
+        const card = cardEl(shownRest[i], restBase + i, i < 12);
+        markCardEnter(card, i);
+        frag2.appendChild(card);
+      }
+      restEl.appendChild(frag2);
+    }
+  }
   wireHeroCarousel(feedEl);
 }
 
@@ -1390,6 +1603,16 @@ function renderSettings() {
       <div class="seg seg-3" id="themeSeg" role="group" aria-label="화면 모드">
         <span class="seg-pill" aria-hidden="true"></span>
         ${themeBtn('system', '시스템')}${themeBtn('light', '라이트')}${themeBtn('dark', '다크')}
+      </div>
+    </section>
+
+    <section class="set-sec">
+      <h3 class="set-h">관심 쇼핑몰 <span class="set-h-sub">${state.taste.length ? `${state.taste.length}곳 · 홈에 먼저 보여 드려요` : '3~5곳을 고르면 홈이 가벼워져요'}</span></h3>
+      <p class="set-note">자주 보는 쇼핑몰을 3~5곳 골라 두면 홈에서 그 몰 상품을 먼저 보여 드려요. 나머지는 접아 두고 '더 보기'로 펼쳐요. 이미 열어 본 상품은 카드가 횡리게 표시돼요.</p>
+      ${state.taste.length ? `<div class="taste-summary">${tasteMallNames().map((n) => `<span class="taste-chip">${esc(n)}</span>`).join('')}</div>` : ''}
+      <div class="taste-actions">
+        <button class="btn-primary" type="button" data-taste-open>${state.taste.length ? '관심 쇼핑몰 바꾸기' : '관심 쇼핑몰 고르기'}</button>
+        ${state.taste.length ? '<button class="btn-ghost" type="button" data-taste-clear>초기화</button>' : ''}
       </div>
     </section>
 
@@ -1599,7 +1822,7 @@ function renderChips() {
 /* ───────────── v1.6.0 시트 공통 — iOS 배경 스크롤 완전 잠금 · 닫힘 애니 · 드래그 ───────────── */
 /* v1.6.1 — Apple-design 물리 3규칙: ① 관성 투영(project) + 속도 이어받기 ② 닫힘 중 재드래그(인터럽트) ③ pointerdown 즉시 눌림 */
 
-const SHEET_IDS = ['brandSheet', 'catSheet', 'mallSheet', 'cmpSheet'];
+const SHEET_IDS = ['brandSheet', 'catSheet', 'mallSheet', 'cmpSheet', 'tasteSheet'];
 const sheetElById = (id) => document.getElementById(id);
 const isSheetOpen = (bd) => !!bd && !bd.hidden && !bd.classList.contains('is-closing');
 const isSheetVisible = (bd) => !!bd && !bd.hidden;
@@ -2250,20 +2473,45 @@ function recordRecent(id) {
   state.recent.unshift(id);
   if (state.recent.length > 50) state.recent.length = 50;
   lsSet(LS.recent, state.recent);
+  syncReadState();
 }
 
-async function shareProduct(id) {
+/* v1.7.4 — 공유 웹 링크: 지금 보고 있는 정렬·카테고리를 그대로 살려 받는 사람도 같은 랭킹을 보게 한다 */
+function shareWebLink() {
+  const base = 'https://oneulshopping-app.vercel.app/';
+  const q = new URLSearchParams();
+  const cat = activeCategoryKey();
+  if (cat && cat !== 'all') q.set('cat', cat);
+  if (state.sort && state.sort !== 'score') q.set('sort', state.sort);
+  q.set('utm_source', 'share');
+  q.set('utm_medium', 'rank');
+  return `${base}?${q.toString()}`;
+}
+
+async function shareProduct(id, rank = 0) {
   const p = productIndex.get(id);
   if (!p) return;
   trackShareClick(p);
-  const title = '오늘의쇼핑';
-  const text = `${p.brand ? p.brand + ' ' : ''}${p.name} · ${won(p.price)} (${p.siteName})`;
+  const n = Number(rank) || 0;
+  const brand = p.brand && !String(p.name).toLowerCase().includes(String(p.brand).toLowerCase()) ? `${p.brand} ` : '';
+  const title = n > 0 ? `오늘의쇼핑 랭킹 ${n}위: ${brand}${p.name}` : `오늘의쇼핑: ${brand}${p.name}`;
+  const url = shareWebLink();
+  const plain = `${title} ${url}`;
+  // ① Capacitor Share (앱 브리지 window.__appShare — native.js) ② Web Share API ③ 클립보드 복사 + 짧은 토스트
+  if (typeof window.__appShare === 'function') {
+    try {
+      const res = await window.__appShare({ title: '오늘의쇼핑', text: title, url, dialogTitle: '오늘의쇼핑 공유' });
+      if (res !== false) return;
+    } catch (e) {
+      if (e && (e.name === 'AbortError' || /cancel/i.test(String(e.message || '')))) return;
+    }
+  }
   if (navigator.share) {
-    try { await navigator.share({ title, text, url: p.url }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+    try { await navigator.share({ title: '오늘의쇼핑', text: title, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
   }
   try {
-    await navigator.clipboard.writeText(`${text}\n${p.url}`);
-    toast('상품 링크를 복사했어요');
+    await navigator.clipboard.writeText(plain);
+    toast('공유 문구를 복사했어요 · 붙여넣기만 하세요');
   } catch {
     toast('공유를 열 수 없어요');
   }
@@ -2462,6 +2710,7 @@ function closeTopSheet() {
     ['catSheet', closeCatSheet],
     ['brandSheet', closeBrandSheet],
     ['mallSheet', closeMallSheet],
+    ['tasteSheet', closeTasteSheet],
   ];
   for (const [id, close] of steps) {
     const bd = sheetElById(id);
@@ -3076,6 +3325,25 @@ function bindEvents() {
     render();
   });
 
+  // v1.7.4 — 관심 쇼핑몰(내 취향) 선택 시트
+  $('#tasteSheetClose').addEventListener('click', () => closeTasteSheet());
+  $('#tasteApplyBtn').addEventListener('click', applyTasteDraft);
+  $('#tasteSkipBtn').addEventListener('click', () => {
+    if (tasteSheetFromSettings) closeTasteSheet();
+    else skipTaste();
+  });
+  $('#tasteSheet').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) { closeTasteSheet(); return; }
+    const btn = e.target.closest('[data-taste]');
+    if (!btn || !tasteDraft) return;
+    const id = btn.dataset.taste;
+    if (tasteDraft.has(id)) tasteDraft.delete(id);
+    else if (tasteDraft.size >= TASTE_MAX) { haptic('warning'); toast(`최대 ${TASTE_MAX}곳까지 고를 수 있어요`); return; }
+    else tasteDraft.add(id);
+    haptic('selection');
+    renderTasteSheet();
+  });
+
   // 2단 카테고리 시트 (왼쪽 대분류 → 오른쪽 소분류·아우터 세부유형)
   $('#catSheetClose').addEventListener('click', closeCatSheet);
   $('#catResetBtn').addEventListener('click', () => { closeCatSheet(); resetAllFilters(); });
@@ -3131,7 +3399,26 @@ function bindEvents() {
     const saveBtn = e.target.closest('[data-save]');
     if (saveBtn) { e.preventDefault(); toggleSave(saveBtn.dataset.save); return; }
     const shareBtn = e.target.closest('[data-share]');
-    if (shareBtn) { e.preventDefault(); haptic('impact'); shareProduct(shareBtn.dataset.share); return; }
+    if (shareBtn) { e.preventDefault(); haptic('impact'); shareProduct(shareBtn.dataset.share, Number(shareBtn.dataset.rank) || 0); return; }
+    const tasteToggle = e.target.closest('[data-taste-toggle]');
+    if (tasteToggle) {
+      haptic('selection');
+      state.tasteExpanded = !state.tasteExpanded;
+      state.limit = PAGE;
+      state.restLimit = PAGE;
+      renderFeed();
+      requestAnimationFrame(syncAllSegs);
+      return;
+    }
+    if (e.target.closest('[data-more-rest]')) {
+      haptic('selection');
+      state.restLimit += PAGE;
+      renderFeed();
+      requestAnimationFrame(syncAllSegs);
+      return;
+    }
+    if (e.target.closest('[data-taste-open]')) { openTasteSheet(true); return; }
+    if (e.target.closest('[data-taste-clear]')) { clearTaste(); toast('관심 쇼핑몰을 비웠어요 · 홈에 모든 쇼핑몰이 다시 나와요'); return; }
     const more = e.target.closest('[data-more]');
     if (more) { haptic('selection'); state.limit += PAGE; renderFeed(); requestAnimationFrame(syncAllSegs); return; }
     const reset = e.target.closest('[data-reset-filters]');
@@ -3142,6 +3429,7 @@ function bindEvents() {
     if (clear) {
       if (clear.dataset.clear === 'saved') state.saved = []; else state.recent = [];
       lsSet(LS.saved, state.saved); lsSet(LS.recent, state.recent);
+      syncReadState();
       renderSaved(); updateHeaderStats(); requestAnimationFrame(syncAllSegs);
       toast(clear.dataset.clear === 'saved' ? '저장한 상품을 모두 지웠어요' : '최근 본 상품 기록을 지웠어요');
       return;
@@ -3241,6 +3529,7 @@ function bindEvents() {
     else if (!$('#catSheet').hidden) closeCatSheet();
     else if (!$('#brandSheet').hidden) closeBrandSheet();
     else if (!$('#mallSheet').hidden) closeMallSheet();
+    else if (!$('#tasteSheet').hidden) closeTasteSheet();
     else if (!$('#tray').hidden) clearTray();
   });
 }
@@ -3342,6 +3631,7 @@ function boot() {
   if (!Array.isArray(state.saved)) state.saved = [];
   if (!Array.isArray(state.recent)) state.recent = [];
   if (!Array.isArray(state.malls)) state.malls = [];
+  loadTaste();   // v1.7.4 — 관심 쇼핑몰(기존 osho.malls.v1 이 있으면 이어받기 · 없으면 첫 실행 시트)
   // v1.6.1 — 방문·클릭 통계(GA4 · 웹·앱 웹뷰 공통 · platform 파라미터 · 실패해도 앱 동작에 영향 0)
   initAnalytics();
   applyTheme();
@@ -3386,6 +3676,8 @@ async function bootFeed() {
       renderTray();
       if (!linked && restored > 0) requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, restored)));
       onScroll();
+      syncReadState();
+      reconcileTaste();
       earlyDone = true;
       splashCtl?.markReady();   // v1.6.2 — 데이터가 먼저 준비되면 0.8초를 기다리지 않고 크로스페이드 종료
     }
@@ -3409,11 +3701,15 @@ async function bootFeed() {
       setView('rank');
       renderTray();
       if (!linked && restored > 0) requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, restored)));
+      syncReadState();
+      reconcileTaste();
     } else {
       // 선렌더 뒤 원격 교체 — 사용자가 그 사이 바꾼 필터·탭은 그대로 둔다
       renderChips();
       render();
       renderTray();
+      syncReadState();
+      reconcileTaste();
     }
     onScroll();
     updateOfflineBanner();
